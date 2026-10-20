@@ -1,0 +1,70 @@
+import { test } from 'node:test'
+import { strict as assert } from 'node:assert'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { loadWorkspace, parseWorkspace, readSecrets, secret } from '../cli/workspace'
+import { deploymentConfig } from '../cli/deployment'
+import { loadCreds } from '../cli/creds'
+
+const base = {
+  name: 'test', teamDomain: 'test', teamId: 'TTEST', workerName: 'test-emoji-bot',
+  workerUrl: 'https://test-emoji-bot.example.workers.dev', channel: 'CTEST', adminUserId: 'UTEST',
+  accountId: '0'.repeat(32), kvNamespaceId: '1'.repeat(32),
+}
+
+test('workspace validation and deployment bindings are explicit and independent', () => {
+  const workspace = parseWorkspace(base, '/project')
+  assert.equal(workspace.secretsFile, '/project/.dev.vars.test')
+  const config = deploymentConfig(workspace, '/project')
+  assert.deepEqual(config.kv_namespaces, [{ binding: 'STATE', id: '1'.repeat(32) }])
+  assert.deepEqual(config.durable_objects, { bindings: [{ name: 'DIGEST', class_name: 'DigestCoordinator' }] })
+  assert.deepEqual(config.triggers, { crons: ['7 * * * *'] })
+  assert.deepEqual(config.vars, {
+    SLACK_TEAM_DOMAIN: 'test', SLACK_TEAM_ID: 'TTEST', EMOJI_CHANNEL: 'CTEST', STAGING_CHANNEL: 'CTEST',
+    STAGE: '0', ADMIN_USER_ID: 'UTEST', WEEK_STARTS_ON: '5', PRESENTATION: '{}',
+  })
+  assert.throws(() => parseWorkspace({ ...base, teamId: '' }, '/project'), { message: 'workspace requires teamId' })
+  assert.throws(() => deploymentConfig(parseWorkspace({ ...base, channel: undefined }, '/project')), { message: 'workspace requires channel before deployment' })
+})
+
+test('workspace secret files win over ambient credentials and team mismatches fail closed', async () => {
+  mkdirSync('tmp', { recursive: true })
+  const root = mkdtempSync(resolve('tmp/workspace-test-'))
+  const configDir = resolve(root, 'deployments')
+  mkdirSync(configDir)
+  writeFileSync(resolve(configDir, 'test.json'), JSON.stringify(base))
+  writeFileSync(resolve(root, '.dev.vars.test'), 'SLACK_BOT_TOKEN="file-bot"\nSLACK_XOXD="file-cookie"\nSLACK_XOXC="file-session"\nTRIGGER_KEY="file-trigger"\n')
+  const savedEnv = { root: process.env.EMOJI_CONFIG_DIR, bot: process.env.SLACK_BOT_TOKEN, cookie: process.env.SLACK_XOXD }
+  const originalFetch = globalThis.fetch
+  const calls: string[] = []
+  process.env.EMOJI_CONFIG_DIR = configDir
+  process.env.SLACK_BOT_TOKEN = 'ambient-wrong-workspace'
+  process.env.SLACK_XOXD = 'ambient-wrong-cookie'
+  try {
+    const workspace = loadWorkspace('test')
+    assert.deepEqual(readSecrets(workspace), {
+      SLACK_BOT_TOKEN: 'file-bot', SLACK_XOXD: 'file-cookie', SLACK_XOXC: 'file-session', TRIGGER_KEY: 'file-trigger',
+    })
+    assert.equal(secret(workspace, 'SLACK_BOT_TOKEN'), 'file-bot')
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      calls.push(url)
+      if (url === 'https://slack.com/api/auth.test') {
+        assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer file-bot')
+        return Response.json({ ok: true, team_id: 'TTEST' })
+      }
+      assert.equal(new Headers(init?.headers).get('Cookie'), 'd=file-cookie')
+      return Response.json({ ok: true, team_id: 'TOTHER' })
+    }
+    await assert.rejects(loadCreds('test'), { message: 'workspace identity mismatch; refusing to operate' })
+    assert.deepEqual(calls, ['https://slack.com/api/auth.test', 'https://test.slack.com/api/auth.test'])
+    assert.throws(() => loadWorkspace('unconfigured'), { message: `missing workspace config: ${resolve(configDir, 'unconfigured.json')}; copy examples/workspace.json first` })
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const [key, value] of Object.entries({ EMOJI_CONFIG_DIR: savedEnv.root, SLACK_BOT_TOKEN: savedEnv.bot, SLACK_XOXD: savedEnv.cookie })) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(root, { recursive: true })
+  }
+})

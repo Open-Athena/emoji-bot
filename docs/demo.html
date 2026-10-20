@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emoji Bot — Sample Channel</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #1a1d21; color: #d1d2d3; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: 0; }
+  header { border-bottom: 1px solid #393b3f; padding: 19px 28px; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  header strong { font-size: 20px; color: #f5f5f5; }
+  header span { color: #a8a9ab; font-size: 12px; }
+  main { max-width: 1160px; margin: auto; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .channel { padding: 30px 24px; }
+  .thread { border-left: 1px solid #393b3f; padding: 25px 24px; }
+  .thread h1 { font-size: 18px; margin: 0 0 26px; color: #f5f5f5; }
+  article { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; margin: 0 0 33px; }
+  .avatar { width: 40px; height: 40px; border-radius: 6px; display: grid; place-items: center; font-size: 27px; background: #28557f; }
+  .person { background: #68513e; }
+  .person.other { background: #426657; }
+  .sender { font-weight: 700; color: #f5f5f5; }
+  .badge { font-size: 10px; font-weight: 500; color: #c8c9cb; background: #44464a; padding: 1px 3px; border-radius: 3px; vertical-align: 2px; margin-left: 6px; }
+  time { color: #a8a9ab; font-size: 12px; font-weight: 400; margin-left: 8px; white-space: nowrap; }
+  p { margin: 3px 0 13px; }
+  .line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .inline-emoji { font-size: 23px; line-height: 1.6; }
+  .sample { display: inline-block; font-size: 24px; line-height: 1.7; margin-right: 6px; }
+  .replies { color: #1d9bd1; font-size: 14px; margin-top: 8px; }
+  .divider { border-bottom: 1px solid #393b3f; margin: 0 0 30px; padding-bottom: 12px; color: #a8a9ab; font-size: 13px; }
+  .note { color: #a8a9ab; font-size: 12px; margin-top: 18px; }
+  footer { padding: 18px 28px; border-top: 1px solid #393b3f; font-size: 12px; color: #a8a9ab; }
+  a { color: #48b5e8; }
+  @media (max-width: 720px) { main { grid-template-columns: minmax(0, 1fr); } .thread { border-left: 0; border-top: 1px solid #393b3f; } header { padding: 16px; flex-wrap: wrap; } .channel, .thread { padding: 24px 16px; } }
+</style>
+<header><strong># emoji-bot</strong><span>Synthetic demonstration · not connected to Slack</span></header>
+<main>
+  <section class="channel" aria-label="Channel messages">
+    <article>
+      <div class="avatar" aria-hidden="true">🤖</div>
+      <div><div class="sender">Emoji leaderboard<span class="badge">APP</span><time>9:07 AM</time></div>
+        <p><strong>128 custom emoji</strong> all-time, from 6 people</p>
+        <div class="line"><span class="inline-emoji">👩🏽‍🔬</span> Alice — 54</div>
+        <div class="line"><span class="inline-emoji">👨🏻‍💻</span> Sam — 38</div>
+        <div class="line"><span class="inline-emoji">🧑🏾‍🎨</span> Morgan — 21</div>
+        <p class="note">Counts include aliases and currently existing emoji.</p>
+      </div>
+    </article>
+    <div class="divider">This week</div>
+    <article>
+      <div class="avatar" aria-hidden="true">🤖</div>
+      <div><div class="sender">Week of October 16<span class="badge">APP</span><time>Friday</time></div>
+        <p><strong>7 emoji added</strong> (1 alias)</p>
+        <div class="line"><span class="inline-emoji">👩🏽‍🔬</span> Alice — <span class="inline-emoji">🧪 🔬 🧬 🛰️</span></div>
+        <div class="line"><span class="inline-emoji">👨🏻‍💻</span> Sam — <span class="inline-emoji">💾 🛠️</span></div>
+        <div class="line"><span class="inline-emoji">🧑🏾‍🎨</span> Morgan — <span class="inline-emoji">🎨</span></div>
+        <div class="replies">2 replies · Last updated today at 9:07 AM</div>
+      </div>
+    </article>
+    <p class="note">Live production format: a weekly aggregate with daily grouped replies.<br>Per-creator senders, shown at right, are a workshopped alternative.</p>
+  </section>
+  <section class="thread" aria-label="Workshopped per-creator replies">
+    <h1>Thread <span class="badge">FORMAT PREVIEW</span></h1>
+    <article><div class="avatar" aria-hidden="true">🤖</div><div>
+      <div class="sender">Week of October 16<span class="badge">APP</span></div>
+      <p><strong>7 emoji added</strong> (1 alias)</p>
+      <div class="inline-emoji">🧪 🔬 🧬 🛰️ 💾 🛠️ 🎨</div>
+    </div></article>
+    <div class="divider">2 of the creator replies</div>
+    <article><div class="avatar person" aria-hidden="true">👩🏽‍🔬</div><div>
+      <div class="sender">Alice · emoji-bot<span class="badge">APP</span><time>8:07 AM</time></div>
+      <p><strong>4 emoji added</strong> · October 17</p>
+      <span class="sample">🧪</span><span class="sample">🔬</span><span class="sample">🧬</span><span class="sample">🛰️</span>
+    </div></article>
+    <article><div class="avatar person other" aria-hidden="true">👨🏻‍💻</div><div>
+      <div class="sender">Sam · emoji-bot<span class="badge">APP</span><time>9:07 AM</time></div>
+      <p><strong>2 emoji added</strong> · October 17</p>
+      <span class="sample">💾</span><span class="sample">🛠️</span>
+    </div></article>
+  </section>
+</main>
+<footer>Illustrative names, counts, and Unicode emoji only. No workspace messages, profile photos, custom emoji files, or credentials are published. <a href="../README.md">Project documentation</a></footer>
+</html>

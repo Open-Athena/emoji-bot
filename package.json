@@ -1,0 +1,39 @@
+{
+  "name": "slack-emoji-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted Slack custom emoji digests, live leaderboards, and avatar tooling",
+  "engines": { "node": ">=22" },
+  "devPort": 6132,
+  "scripts": {
+    "dev": "node --import tsx cli/manage.ts dev",
+    "deploy": "node --import tsx cli/manage.ts deploy",
+    "tail": "node --import tsx cli/manage.ts tail",
+    "workspace": "node --import tsx cli/manage.ts",
+    "headshots": "node --import tsx cli/headshots.ts",
+    "short-headshots": "node --import tsx cli/short-headshots.ts",
+    "digest": "node --import tsx cli/digest.ts",
+    "backfill": "node --import tsx cli/backfill.ts",
+    "threads": "node --import tsx cli/threads.ts",
+    "worker": "node --import tsx cli/worker.ts",
+    "typecheck": "tsc --noEmit && tsc -p cli --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "clean": "rm -rf .wrangler dist"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250801.0",
+    "@types/node": "^24.1.0",
+    "dotenv": "^18.0.8",
+    "tsx": "^4.20.3",
+    "typescript": "^5.9.2",
+    "wrangler": "^4.27.0",
+    "yaml": "^2.9.1"
+  }
+}

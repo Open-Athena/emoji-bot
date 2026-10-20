@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="face" cx="0.5" cy="0.42" r="0.62">
+      <stop offset="0" stop-color="#e9dfce"/>
+      <stop offset="1" stop-color="#c9b99b"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#1f1e1b"/>
+  <!-- antenna -->
+  <line x1="256" y1="118" x2="256" y2="66" stroke="#a99b8d" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="256" cy="52" r="18" fill="#224a82"/>
+  <!-- face -->
+  <circle cx="256" cy="288" r="168" fill="url(#face)"/>
+  <!-- eyes -->
+  <circle cx="200" cy="256" r="26" fill="#1f1e1b"/>
+  <circle cx="312" cy="256" r="26" fill="#1f1e1b"/>
+  <!-- palette grin: dots in OA swatch colors -->
+  <g>
+    <circle cx="184" cy="338" r="17" fill="#224a82"/>
+    <circle cx="220" cy="356" r="17" fill="#85826a"/>
+    <circle cx="256" cy="362" r="17" fill="#9e6d43"/>
+    <circle cx="292" cy="356" r="17" fill="#a85a34"/>
+    <circle cx="328" cy="338" r="17" fill="#a99b8d"/>
+  </g>
+</svg>

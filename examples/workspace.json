@@ -1,0 +1,19 @@
+{
+  "name": "example",
+  "teamDomain": "example",
+  "teamId": "TEXAMPLE",
+  "workerName": "example-emoji-bot",
+  "workerUrl": "https://example-emoji-bot.example.workers.dev",
+  "secretsFile": ".dev.vars.example-local",
+  "channel": "CEXAMPLE",
+  "adminUserId": "UEXAMPLE",
+  "accountId": "00000000000000000000000000000000",
+  "kvNamespaceId": "00000000000000000000000000000000",
+  "weekStartsOn": 5,
+  "cron": "7 * * * *",
+  "presentation": {
+    "avatarEmoji": { "UALICE": "alice" },
+    "contributorNames": { "UALICE": "Alice" },
+    "avatarAliases": { "alice-example": "alice" }
+  }
+}

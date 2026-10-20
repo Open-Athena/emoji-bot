@@ -1,0 +1,6 @@
+# Copy to .dev.vars.WORKSPACE; match secretsFile in the workspace config.
+# SLACK_XOXC is optional: it's auto-derived from the d cookie (SLACK_XOXD) when unset
+SLACK_XOXD=xoxd-...
+SLACK_BOT_TOKEN=xoxb-...
+TRIGGER_KEY=some-random-string
+CLOUDFLARE_API_TOKEN=replace-with-project-scoped-token

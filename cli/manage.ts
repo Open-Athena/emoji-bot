@@ -1,0 +1,79 @@
+import { parseArgs } from 'node:util'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parse } from 'dotenv'
+import { loadWorkspace, readSecrets, projectRoot } from './workspace'
+import { loadCreds } from './creds'
+import { deploymentConfig } from './deployment'
+import { botTeamId } from '../src/bot'
+import { fetchXoxc, sessionTeamId } from '../src/session'
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  workspace: { type: 'string', short: 'w' },
+  'dry-run': { type: 'boolean', short: 'n', default: false },
+  'from-file': { type: 'string', short: 'f' },
+  'bot-token-env': { type: 'string', short: 'b', default: 'SLACK_BOT_TOKEN' },
+} })
+const action = positionals[0]
+if (!['config', 'deploy', 'dev', 'doctor', 'import-env', 'sync-secrets', 'tail'].includes(action)) {
+  throw new Error('usage: manage --workspace NAME config|deploy|dev|doctor|import-env|sync-secrets [-n]')
+}
+const workspace = loadWorkspace(values.workspace)
+if (action === 'import-env') {
+  if (existsSync(workspace.secretsFile)) throw new Error('refusing to overwrite existing workspace secrets')
+  const vars = values['from-file'] ? parse(readFileSync(values['from-file'])) : {}
+  const botToken = process.env[values['bot-token-env']!] ?? vars.SLACK_BOT_TOKEN
+  const xoxd = process.env.SLACK_XOXD ?? vars.SLACK_XOXD
+  const trigger = process.env.TRIGGER_KEY ?? vars.TRIGGER_KEY
+  if (!botToken || !xoxd || !trigger) throw new Error('import requires bot token, session cookie, and TRIGGER_KEY')
+  const session = { teamDomain: workspace.teamDomain, xoxd, xoxc: await fetchXoxc(workspace.teamDomain, xoxd) }
+  if (await botTeamId(botToken) !== workspace.teamId || await sessionTeamId(session) !== workspace.teamId) {
+    throw new Error('workspace identity mismatch; no secrets written')
+  }
+  const imported = { SLACK_BOT_TOKEN: botToken, SLACK_XOXD: xoxd, TRIGGER_KEY: trigger,
+    ...(process.env.CLOUDFLARE_ACCOUNT_ID === workspace.accountId && process.env.CLOUDFLARE_API_TOKEN
+      ? { CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN } : {}) }
+  writeFileSync(workspace.secretsFile, Object.entries(imported).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n', { mode: 0o600, flag: 'wx' })
+  console.log(`imported and verified secrets for ${workspace.name}; no secret values printed`)
+  process.exit(0)
+}
+if (action === 'doctor') {
+  await loadCreds(workspace.name)
+  console.log(`Slack bot and session both verified for workspace ${workspace.name}`)
+  console.log(`Worker: ${workspace.workerUrl}; deployment configured: ${!!workspace.channel && !!workspace.accountId && !!workspace.kvNamespaceId}`)
+  process.exit(0)
+}
+const config = deploymentConfig(workspace, projectRoot)
+const configDir = resolve(process.env.EMOJI_CONFIG_DIR ?? resolve(projectRoot, 'deployments'), 'generated', workspace.name)
+mkdirSync(configDir, { recursive: true })
+const configFile = resolve(configDir, 'wrangler.json')
+writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n')
+if (action === 'config') { console.log(configFile); process.exit(0) }
+const secrets = readSecrets(workspace)
+const token = secrets.CLOUDFLARE_API_TOKEN
+if (action !== 'dev' && !values['dry-run'] && !token) throw new Error('workspace secret file requires CLOUDFLARE_API_TOKEN')
+if (action !== 'dev' && !values['dry-run']) await loadCreds(workspace.name)
+function run(args: string[], input?: string) {
+  const result = spawnSync('pnpm', ['exec', 'wrangler', ...args, '--config', configFile], {
+    cwd: projectRoot,
+    env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: workspace.accountId, CLOUDFLARE_API_TOKEN: token ?? '',
+      CLOUDFLARE_API_KEY: '', CLOUDFLARE_EMAIL: '' },
+    stdio: input === undefined ? 'inherit' : ['pipe', 'inherit', 'inherit'], input,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) process.exit(result.status ?? 1)
+}
+if (action === 'sync-secrets') {
+  const payload = Object.fromEntries(['SLACK_BOT_TOKEN', 'SLACK_XOXD', 'TRIGGER_KEY'].map(key => {
+    if (!secrets[key]) throw new Error(`missing ${key} in workspace secret file`)
+    return [key, secrets[key]]
+  }))
+  if (values['dry-run']) console.log('would sync SLACK_BOT_TOKEN, SLACK_XOXD, TRIGGER_KEY (values hidden)')
+  else run(['secret', 'bulk'], JSON.stringify(payload))
+} else if (action === 'dev') {
+  writeFileSync(resolve(configDir, '.dev.vars'), ['SLACK_BOT_TOKEN', 'SLACK_XOXD', 'TRIGGER_KEY']
+    .map(key => `${key}=${JSON.stringify(secrets[key] ?? '')}`).join('\n') + '\n', { mode: 0o600 })
+  run(['dev', '--test-scheduled', '--port', '6132'])
+} else if (action === 'tail') run(['tail'])
+else run(['deploy', ...(values['dry-run'] ? ['--dry-run'] : [])])
