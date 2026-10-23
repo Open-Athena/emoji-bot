@@ -67,3 +67,30 @@ test('arbitrary image URLs cannot be supplied to the asset endpoint', async () =
   assert.equal(response.status, 404)
   assert.equal(await response.text(), 'not found')
 })
+
+test('authorized images stream from the catalog without reading bot state', async () => {
+  const h = harness()
+  const entry = { name: 'parrot', url: 'https://emoji.slack-edge.com/TEXAMPLE/parrot/abc.png', team_id: 'TEXAMPLE' }
+  h.env.DATA = { list: async () => ({ keys: [{ name: 'snapshots/2026-10-23' }], list_complete: true }),
+    get: async (key: string) => key === 'snapshots/2026-10-23' ? [entry] : null } as unknown as KVNamespace
+  const realFetch = globalThis.fetch
+  const fetched: string[] = []
+  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+    // workerd rejects `redirect: 'error'`; mirror that so the route can't regress to it
+    if (init?.redirect && !['follow', 'manual'].includes(init.redirect)) throw new TypeError(`Invalid redirect value: ${init.redirect}`)
+    fetched.push(String(input))
+    return new Response('png-bytes', { headers: { 'Content-Type': 'image/png' } })
+  }) as typeof fetch
+  try {
+    const { token } = await h.gate.mint({ scopes: ['internal'], createdBy: 'test' })
+    const response = await handleRequest(new Request('https://example.org/api/emoji?name=parrot', { headers: { Authorization: `Bearer ${token}` } }), h.env, h.gate)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('Content-Type'), 'image/png')
+    assert.equal(response.headers.get('Cache-Control'), 'private, max-age=86400')
+    assert.equal(await response.text(), 'png-bytes')
+    assert.deepEqual(fetched, [entry.url])
+    assert.equal(h.reads(), 0)
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
