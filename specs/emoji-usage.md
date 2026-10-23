@@ -1,6 +1,19 @@
 # Public-channel custom emoji usage
 
-Status: implementation started 2026-10-21. The local `pnpm usage backfill|report` CLI implements normalized reaction snapshots for explicit, joined, non-shared public channels, with actor/channel filters, alias resolution, first-observed timestamps, message links, and idempotent re-scans. It retains no message text. Thread imports, inline counts, live Events API ingestion, durable service storage, and the authenticated web UI are not implemented. No live usage collection or deployment has been enabled.
+Status: collector redesign in progress 2026-10-23 (see Collector below). The earlier local `pnpm usage backfill` (bot token, joined channels, JSON archive) is superseded. Decisions: read with a user token (no bot joins or announcements), cover all public channels including Slack Connect channels hosted by any org, include thread replies and inline emoji, and support arbitrary history lookback. Not to be advertised until coverage includes all messages.
+
+## Collector
+
+Runs inside the bot Worker on a per-minute cron; no laptop or GitHub Actions involvement, and data never leaves Cloudflare. Storage is a dedicated D1 database (`USAGE` binding), later bound read-only into the site Worker.
+
+- **Auth**: a Slack user token (`SLACK_USER_TOKEN`, user scopes `channels:read`, `channels:history`, `users:read`, `team:read`). User tokens read any public channel without membership; bot tokens require joining, which announces the bot. Never request private-channel/DM user scopes.
+- **Channels**: all public channels from `conversations.list` (including archived and Slack Connect), refreshed hourly. Store name, shared flags and host team; external authors/reactors are attributed to their team.
+- **Coverage intervals**: per channel, a merged set of scanned `[oldest, latest]` message-ts intervals. Work requests are `(channels | all, latest, oldest)` jobs; the planner scans only the uncovered parts of each job's range, newest first, recording coverage after every history page. Interrupted runs resume where they stopped; extending lookback (another job further back, or a subset of channels) never re-fetches covered ranges.
+- **Head and refresh**: each run extends every channel's coverage up to now, and hourly re-scans the trailing 3 days so recent reaction changes and deletions are picked up.
+- **Threads**: a parent's `reply_count`/`latest_reply` queues the thread; `conversations.replies` re-runs only when `latest_reply` advances (or during refresh).
+- **Rows**: messages (channel, ts, thread, author, author team, bot ID, subtype; no text), reactions (name, count, known users, first/last observed), inline emoji (name, count, parsed from rich-text blocks, falling back to `:name:` tokens). Identity resolution against the catalog happens at report time.
+- **Budget**: about 40 Slack calls per run (Tier 3 is about 50 per minute); a 429 pauses collection until `Retry-After`.
+- **Control**: `pnpm usage -w WS enqueue [-c CHANNEL...] [--latest DATE] (--oldest DATE | --back DURATION)`, `status`, `run`, through the bot's bearer-protected `/usage/*` routes.
 
 ## Existing system
 

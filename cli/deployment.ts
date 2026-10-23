@@ -1,5 +1,8 @@
 import { resolve } from 'node:path'
 import type { Workspace } from './workspace'
+import { USAGE_CRON } from '../src/collector'
+
+export const usageDatabaseName = (workspace: Workspace) => `${workspace.workerName}-usage`
 
 export function deploymentConfig(workspace: Workspace, root = process.cwd()) {
   for (const key of ['channel', 'adminUserId', 'accountId', 'kvNamespaceId'] as const) {
@@ -15,7 +18,9 @@ export function deploymentConfig(workspace: Workspace, root = process.cwd()) {
     kv_namespaces: [{ binding: 'STATE', id: workspace.kvNamespaceId }],
     durable_objects: { bindings: [{ name: 'DIGEST', class_name: 'DigestCoordinator' }] },
     migrations: [{ tag: 'weekly-threads-v1', new_sqlite_classes: ['DigestCoordinator'] }],
-    observability: { enabled: true }, triggers: { crons: [workspace.cron] },
+    ...(workspace.usageDatabaseId ? { d1_databases: [{ binding: 'USAGE', database_name: usageDatabaseName(workspace),
+      database_id: workspace.usageDatabaseId, migrations_dir: resolve(root, 'migrations/usage') }] } : {}),
+    observability: { enabled: true }, triggers: { crons: [workspace.cron, ...(workspace.usageDatabaseId ? [USAGE_CRON] : [])] },
     vars: {
       SLACK_TEAM_DOMAIN: workspace.teamDomain, SLACK_TEAM_ID: workspace.teamId,
       EMOJI_CHANNEL: workspace.channel, STAGING_CHANNEL: workspace.stagingChannel ?? workspace.channel,

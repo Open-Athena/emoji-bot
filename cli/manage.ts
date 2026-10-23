@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { parse } from 'dotenv'
 import { loadWorkspace, readSecrets, projectRoot } from './workspace'
 import { loadCreds } from './creds'
-import { deploymentConfig } from './deployment'
+import { deploymentConfig, usageDatabaseName } from './deployment'
 import { botTeamId } from '../src/bot'
 import { fetchXoxc, sessionTeamId } from '../src/session'
 
@@ -16,8 +16,8 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   'bot-token-env': { type: 'string', short: 'b', default: 'SLACK_BOT_TOKEN' },
 } })
 const action = positionals[0]
-if (!['config', 'deploy', 'dev', 'doctor', 'import-env', 'sync-secrets', 'tail'].includes(action)) {
-  throw new Error('usage: manage --workspace NAME config|deploy|dev|doctor|import-env|sync-secrets [-n]')
+if (!['config', 'deploy', 'dev', 'doctor', 'import-env', 'sync-secrets', 'tail', 'usage-db', 'usage-migrate'].includes(action)) {
+  throw new Error('usage: manage --workspace NAME config|deploy|dev|doctor|import-env|sync-secrets|tail|usage-db|usage-migrate [-n]')
 }
 const workspace = loadWorkspace(values.workspace)
 if (action === 'import-env') {
@@ -54,22 +54,37 @@ const secrets = readSecrets(workspace)
 const token = secrets.CLOUDFLARE_API_TOKEN
 if (action !== 'dev' && !values['dry-run'] && !token) throw new Error('workspace secret file requires CLOUDFLARE_API_TOKEN')
 if (action !== 'dev' && !values['dry-run']) await loadCreds(workspace.name)
-function run(args: string[], input?: string) {
+function run(args: string[], input?: string, capture = false): string {
   const result = spawnSync('pnpm', ['exec', 'wrangler', ...args, '--config', configFile], {
-    cwd: projectRoot,
+    cwd: projectRoot, encoding: 'utf8',
     env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: workspace.accountId, CLOUDFLARE_API_TOKEN: token ?? '',
       CLOUDFLARE_API_KEY: '', CLOUDFLARE_EMAIL: '' },
-    stdio: input === undefined ? 'inherit' : ['pipe', 'inherit', 'inherit'], input,
+    stdio: [input === undefined ? 'inherit' : 'pipe', capture ? 'pipe' : 'inherit', 'inherit'], input,
   })
   if (result.error) throw result.error
+  if (capture) process.stdout.write(result.stdout)
   if (result.status !== 0) process.exit(result.status ?? 1)
+  return result.stdout
 }
-if (action === 'sync-secrets') {
-  const payload = Object.fromEntries(['SLACK_BOT_TOKEN', 'SLACK_XOXD', 'TRIGGER_KEY'].map(key => {
+if (action === 'usage-db') {
+  if (workspace.usageDatabaseId) throw new Error(`workspace already has usageDatabaseId ${workspace.usageDatabaseId}`)
+  const name = usageDatabaseName(workspace)
+  if (values['dry-run']) { console.log(`would create D1 database ${name} and record its id in the workspace config`); process.exit(0) }
+  const id = run(['d1', 'create', name], undefined, true).match(/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/)?.[0]
+  if (!id) throw new Error('could not parse database id from wrangler output')
+  const file = resolve(process.env.EMOJI_CONFIG_DIR ?? resolve(projectRoot, 'deployments'), `${workspace.name}.json`)
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), usageDatabaseId: id }, null, 2) + '\n')
+  console.log(`recorded usageDatabaseId ${id} in ${file}`)
+} else if (action === 'usage-migrate') {
+  if (!workspace.usageDatabaseId) throw new Error('run usage-db first')
+  run(['d1', 'migrations', values['dry-run'] ? 'list' : 'apply', usageDatabaseName(workspace), '--remote'])
+} else if (action === 'sync-secrets') {
+  const keys = ['SLACK_BOT_TOKEN', 'SLACK_XOXD', 'TRIGGER_KEY', ...(secrets.SLACK_USER_TOKEN ? ['SLACK_USER_TOKEN'] : [])]
+  const payload = Object.fromEntries(keys.map(key => {
     if (!secrets[key]) throw new Error(`missing ${key} in workspace secret file`)
     return [key, secrets[key]]
   }))
-  if (values['dry-run']) console.log('would sync SLACK_BOT_TOKEN, SLACK_XOXD, TRIGGER_KEY (values hidden)')
+  if (values['dry-run']) console.log(`would sync ${keys.join(', ')} (values hidden)`)
   else run(['secret', 'bulk'], JSON.stringify(payload))
 } else if (action === 'dev') {
   writeFileSync(resolve(configDir, '.dev.vars'), ['SLACK_BOT_TOKEN', 'SLACK_XOXD', 'TRIGGER_KEY']

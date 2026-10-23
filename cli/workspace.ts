@@ -18,6 +18,8 @@ export interface Workspace {
   adminUserId?: string
   accountId?: string
   kvNamespaceId?: string
+  /** D1 database for public-channel usage collection; absent disables the collector. */
+  usageDatabaseId?: string
   leaderboard?: { channel: string, ts: string }
   historyStart?: string
   weekStartsOn: number
@@ -56,9 +58,11 @@ export function parseWorkspace(value: unknown, root: string): Workspace {
   const stagingChannel = str('stagingChannel', false)
   for (const id of [channel, stagingChannel]) if (id && !/^[CGD][A-Z0-9]+$/.test(id)) throw new Error('invalid channel ID')
   const file = str('secretsFile', false) ?? `.dev.vars.${name}`
+  const usageDatabaseId = str('usageDatabaseId', false)
+  if (usageDatabaseId && !/^[a-f0-9-]{36}$/.test(usageDatabaseId)) throw new Error('invalid usageDatabaseId')
   return {
     name, teamDomain, teamId, workerName, workerUrl, channel, stagingChannel, leaderboard,
-    adminUserId: str('adminUserId', false), accountId: str('accountId', false), kvNamespaceId: str('kvNamespaceId', false),
+    adminUserId: str('adminUserId', false), accountId: str('accountId', false), kvNamespaceId: str('kvNamespaceId', false), usageDatabaseId,
     secretsFile: isAbsolute(file) ? file : resolve(root, file),
     historyStart: str('historyStart', false), weekStartsOn: weekDay(obj.weekStartsOn === undefined ? undefined : Number(obj.weekStartsOn)),
     cron: str('cron', false) ?? '7 * * * *', presentation: parsePresentation(obj.presentation),

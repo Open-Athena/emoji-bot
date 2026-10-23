@@ -2,6 +2,7 @@ import { checkNewEmoji } from './newEmoji'
 import { postLeaderboard, postWeekly } from './weekly'
 import { Env } from './env'
 import { channelFor } from './env'
+import { collect, enqueue, status, userSlack, USAGE_CRON } from './collector'
 export { DigestCoordinator } from './coordinator'
 
 async function run(env: Env): Promise<Response> {
@@ -10,7 +11,11 @@ async function run(env: Env): Promise<Response> {
 }
 
 export default {
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (controller.cron === USAGE_CRON) {
+      if (env.USAGE && env.SLACK_USER_TOKEN) console.log(JSON.stringify(await collect(env.USAGE, userSlack(env.SLACK_USER_TOKEN))))
+      return
+    }
     const response = await run(env)
     const text = await response.text()
     if (!response.ok) throw new Error(text)
@@ -31,6 +36,16 @@ export default {
         return env.DIGEST.getByName(channelFor(env)).fetch(req)
       case '/weekly': return new Response(await postWeekly(env, now) + '\n')
       case '/leaderboard': return new Response(await postLeaderboard(env) + '\n')
+      case '/usage/status':
+      case '/usage/jobs':
+      case '/usage/run': {
+        if (!env.USAGE || !env.SLACK_USER_TOKEN) return new Response('usage collection not configured', { status: 404 })
+        if (url.pathname === '/usage/status') return Response.json(await status(env.USAGE))
+        if (req.method !== 'POST') return new Response('method not allowed', { status: 405 })
+        if (url.pathname === '/usage/run') return Response.json(await collect(env.USAGE, userSlack(env.SLACK_USER_TOKEN)))
+        const job = await req.json() as { channels?: string[], oldest: number, latest?: number }
+        return Response.json({ id: await enqueue(env.USAGE, { channels: job.channels, oldest: job.oldest, latest: job.latest ?? now }, now) })
+      }
       default: return new Response('not found\n', { status: 404 })
     }
   },

@@ -21,6 +21,12 @@
         "im:history",
         "channels:history",
         "groups:history"
+      ],
+      "user": [
+        "channels:read",
+        "channels:history",
+        "users:read",
+        "team:read"
       ]
     }
   },

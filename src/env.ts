@@ -2,6 +2,10 @@
 export interface Env {
   DIGEST?: DurableObjectNamespace
   STATE: KVNamespace
+  /** Public-channel usage store; absent disables collection. */
+  USAGE?: D1Database
+  /** Slack user token (public-channel read scopes) for usage collection. */
+  SLACK_USER_TOKEN?: string
   /** Optional override; normally xoxc is derived from the d cookie and cached in KV. */
   SLACK_XOXC?: string
   SLACK_XOXD: string
