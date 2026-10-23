@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Self-hosted Slack custom emoji digests, live leaderboards, and avatar tooling",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "devPort": 6132,
   "scripts": {
     "dev": "node --import tsx cli/manage.ts dev",
@@ -17,6 +19,11 @@
     "backfill": "node --import tsx cli/backfill.ts",
     "threads": "node --import tsx cli/threads.ts",
     "worker": "node --import tsx cli/worker.ts",
+    "usage": "node --import tsx cli/usage.ts",
+    "site:dev": "vite site --config site/vite.config.ts",
+    "site": "node --import tsx cli/site.ts",
+    "site:build": "vite build site --config site/vite.config.ts",
+    "site:typecheck": "tsc -p site --noEmit && tsc -p site/worker --noEmit",
     "typecheck": "tsc --noEmit && tsc -p cli --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "clean": "rm -rf .wrangler dist"
@@ -30,10 +37,23 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250801.0",
     "@types/node": "^24.1.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
     "dotenv": "^18.0.8",
+    "sass": "^1.106.1",
     "tsx": "^4.20.3",
     "typescript": "^5.9.2",
+    "vite": "^8.3.5",
     "wrangler": "^4.27.0",
     "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@floating-ui/react": "^0.27.20",
+    "@open-athena/auth": "github:Open-Athena/auth#0e81feafae4fd54676ec1bc2ea1459e96dd6d887",
+    "@tanstack/react-query": "^5.104.5",
+    "lucide-react": "^1.61.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

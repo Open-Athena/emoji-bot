@@ -1,0 +1,111 @@
+import React, { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { AuthGate, SignInPanel, useWhoami } from '@open-athena/auth/react'
+import { ArrowLeft, ArrowUpRight, BarChart3, ChevronDown, ChevronRight, Grid2X2, Hash, ListFilter, LogOut, MessageSquare, Search, Smile, X } from 'lucide-react'
+import { useFloating, useHover, useFocus, useInteractions, FloatingPortal } from '@floating-ui/react'
+import { usageReport, type UsageFilters } from '../../src/usage'
+import { byUser } from '../../src/formats'
+import type { AdminEmoji } from '../../src/types'
+import type { SiteData } from './types'
+import { demoData, demoSymbols } from './demo'
+import './style.scss'
+
+const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 30_000 } } })
+const isDemo = location.pathname === '/demo'
+const initial = new URLSearchParams(location.search)
+
+function Tooltip({ label, children }: { label: string, children: React.ReactElement }) {
+  const [open, setOpen] = useState(false)
+  const { refs, floatingStyles, context } = useFloating({ open, onOpenChange: setOpen, placement: 'top' })
+  const { getReferenceProps, getFloatingProps } = useInteractions([useHover(context), useFocus(context)])
+  return <><span ref={refs.setReference} {...getReferenceProps()}>{children}</span>{open && <FloatingPortal><span className="tooltip" ref={refs.setFloating} style={floatingStyles} {...getFloatingProps()}>{label}</span></FloatingPortal>}</>
+}
+
+function Emoji({ name, size = 'normal' }: { name: string, size?: 'normal' | 'large' }) {
+  return <Tooltip label={`:${name}:`}><span className={`emoji ${size}`}>
+    {isDemo ? demoSymbols[name] ?? '◻' : <img src={`/api/emoji?name=${encodeURIComponent(name)}`} alt={`:${name}:`} loading="lazy" />}
+  </span></Tooltip>
+}
+
+function Workspace({ data }: { data: SiteData }) {
+  const [params, setParams] = useState(initial)
+  const [openWeek, setOpenWeek] = useState<string | null>(data.weeks[0]?.date ?? null)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const view = params.get('view') ?? 'feed'
+  const search = params.get('q') ?? ''
+  const selected = params.get('emoji')
+  const set = (key: string, value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value); else next.delete(key)
+    history.replaceState(null, '', `${location.pathname}?${next}`)
+    setParams(next)
+  }
+  const values = (key: string) => (params.get(key) ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  const filters: UsageFilters = { includeChannels: values('channels'), excludeChannels: values('excludeChannels'),
+    includeUsers: values('users'), excludeUsers: values('excludeUsers'), includeAuthors: values('authors'), excludeAuthors: values('excludeAuthors') }
+  const dateMatches = (ts: number) => (!params.get('since') || ts >= Date.parse(`${params.get('since')}T00:00:00Z`) / 1000) &&
+    (!params.get('until') || ts < Date.parse(`${params.get('until')}T00:00:00Z`) / 1000 + 86400)
+  const report = data.usage ? usageReport({ ...data.usage, reactions: data.usage.reactions.filter(r => dateMatches(Number(r.messageTs))) }, filters) : null
+  const names = data.presentation.contributorNames ?? {}
+  const label = (id: string, fallback?: string) => names[id] ?? fallback ?? id
+  const matches = (e: AdminEmoji) => `${e.name} ${label(e.user_id, e.user_display_name)}`.toLowerCase().includes(search.toLowerCase()) &&
+    (!params.get('creator') || e.user_id === params.get('creator')) && dateMatches(e.created)
+  const current = new Map(data.catalog.map(e => [e.name, e]))
+  const selectedEmoji = data.catalog.find(e => e.name === selected)
+  const link = (ts?: string) => ts && !isDemo ? `https://${data.teamDomain}.slack.com/archives/${data.channel}/p${ts.replace('.', '')}` : undefined
+  const roster = (rows: AdminEmoji[]) => byUser(rows).map(([id, es]) => <div className="contributor" key={id}>
+    {data.presentation.avatarEmoji?.[id] ? <Emoji name={data.presentation.avatarEmoji[id]} /> : <span className="initial">{label(id, es[0].user_display_name).slice(0, 1)}</span>}
+    <button className="person" onClick={() => set('creator', id)}>{label(id, es[0].user_display_name)}</button><span className="dash">—</span>
+    <span className="emoji-run">{[...new Map(es.filter(e => current.has(e.name)).map(e => [e.name, e])).values()].map(e => <button className="emoji-button" key={e.name} onClick={() => set('emoji', e.name)}><Emoji name={e.name} /></button>)}</span>
+  </div>)
+  return <div className="workspace">
+    <header><a className="brand" href={isDemo ? '/demo' : '/'}><Smile size={23} /><strong>Emoji</strong><span>Workspace</span></a><div className="header-right"><span className="status"><span />{isDemo ? 'Synthetic demo' : data.teamDomain}</span>{!isDemo && <Tooltip label="Sign out"><button className="icon" aria-label="Sign out" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST' }); client.clear(); location.reload() }}><LogOut size={17} /></button></Tooltip>}</div></header>
+    <aside className="sidebar"><div className="nav-label">Workspace</div>{[
+      ['feed', MessageSquare, 'Emoji feed'], ['usage', BarChart3, 'Usage'], ['catalog', Grid2X2, 'Catalog'],
+    ].map(([key, Icon, title]) => { const Glyph = Icon as typeof Smile; return <button key={key as string} className={`nav-item ${view === key ? 'active' : ''}`} onClick={() => set('view', key as string)}><Glyph size={18} />{title as string}{key === 'catalog' && <small>{data.catalog.length}</small>}</button> })}
+      <div className="sidebar-bottom"><span>Inventory observed</span><strong>{data.observedAt ?? 'Unavailable'}</strong><span>{data.usage ? `${new Set(data.usage.coverage.map(c => c.channel)).size} usage channels` : 'Usage not imported'}</span></div>
+    </aside>
+    <main><div className="page-title"><div><h1>{view === 'feed' ? 'Emoji feed' : view === 'usage' ? 'Usage' : 'Emoji catalog'}</h1><p>{view === 'feed' ? 'Weekly additions and daily threads' : view === 'usage' ? 'Reactions present · grouped by message date' : `${data.catalog.length} custom emoji and aliases`}</p></div><button className={`filter-toggle ${filterOpen ? 'chosen' : ''}`} onClick={() => setFilterOpen(!filterOpen)}><ListFilter size={16} />Filters</button></div>
+      <div className="toolbar"><label className="search"><Search size={17} /><input aria-label="Search emoji or contributors" placeholder="Search emoji or contributors" value={search} onChange={e => set('q', e.target.value)} />{search && <button className="icon" aria-label="Clear search" onClick={() => set('q', '')}><X size={15} /></button>}</label>
+        <select aria-label={view === 'usage' ? 'Reactor' : 'Contributor'} value={params.get(view === 'usage' ? 'users' : 'creator') ?? ''} onChange={e => set(view === 'usage' ? 'users' : 'creator', e.target.value)}><option value="">{view === 'usage' ? 'All reactors' : 'All contributors'}</option>{(view === 'usage' ? [...new Set(data.usage?.reactions.flatMap(r => r.users) ?? [])].map(id => [id, label(id)]) : byUser(data.catalog).map(([id, es]) => [id, label(id, es[0].user_display_name)])).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+      </div>
+      {filterOpen && <section className="filters"><label>From<input type="date" value={params.get('since') ?? ''} onChange={e => set('since', e.target.value)} /></label><label>Through<input type="date" value={params.get('until') ?? ''} onChange={e => set('until', e.target.value)} /></label>{view === 'usage' && [['channels', 'Include channels'], ['excludeChannels', 'Exclude channels'], ['users', 'Include reactors'], ['excludeUsers', 'Exclude reactors'], ['authors', 'Include target authors'], ['excludeAuthors', 'Exclude target authors']].map(([key, title]) => <label key={key}>{title}<input value={params.get(key) ?? ''} placeholder="IDs, comma-separated" onChange={e => set(key, e.target.value)} /></label>)}</section>}
+      {view === 'feed' && <div className="feed">{data.weeks.map(week => {
+        const rows = week.emoji.filter(matches)
+        if (!rows.length) return null
+        return <section className="week" key={week.date}><div className="week-head"><div className="bot-avatar">🤖</div><div><h2>Week of {new Date(`${week.date}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}<span className="app-badge">APP</span></h2><span>{rows.length} observed uploads{rows.some(e => e.is_alias) ? ` · ${rows.filter(e => e.is_alias).length} aliases` : ''}</span></div>{link(week.ts) && <a className="icon slack-link" aria-label="Open weekly post in Slack" href={link(week.ts)} target="_blank" rel="noreferrer"><ArrowUpRight size={16} /></a>}</div>
+          <div className="week-body">{roster(rows)}<button className="thread-toggle" onClick={() => setOpenWeek(openWeek === week.date ? null : week.date)}>{openWeek === week.date ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{week.days.length} daily replies</button>
+          {openWeek === week.date && <div className="replies">{week.days.map(day => <div className="reply" key={day.date}><div className="reply-date">{day.date}{link(day.ts) && <a href={link(day.ts)} target="_blank" rel="noreferrer"><ArrowUpRight size={13} /></a>}</div>{roster(day.emoji.filter(matches))}</div>)}</div>}</div></section>
+      })}</div>}
+      {view === 'catalog' && <div className="catalog">{data.catalog.filter(matches).map(e => <button className="catalog-item" key={e.name} onClick={() => set('emoji', e.name)}><Emoji name={e.name} size="large" /><code>:{e.name}:</code><span>{label(e.user_id, e.user_display_name)}</span>{!!e.is_alias && <small>alias</small>}</button>)}</div>}
+      {view === 'usage' && (report ? <><div className="usage-summary"><strong>{report.leaderboard.reduce((n, r) => n + r.reactions, 0)}</strong><span>{report.metric}</span><span>{report.unattributedReactions} without actor attribution</span></div><div className="chart" aria-label="Reactions by target message date">{report.byMessageDate.map(d => <div key={d.date}><span>{d.reactions}</span><i style={{ height: `${Math.max(3, d.reactions / Math.max(1, ...report.byMessageDate.map(x => x.reactions)) * 100)}px` }} /><small>{d.date.slice(5)}</small></div>)}</div>
+        <table><thead><tr><th>Emoji</th><th>Reactions</th><th>Messages</th><th>Known actors</th></tr></thead><tbody>{report.leaderboard.filter(r => !search || r.emoji.includes(search)).map(r => <tr key={`${r.emoji}:${r.asset}`}><td><button className="table-emoji" onClick={() => set('emoji', r.emoji)}><Emoji name={r.emoji} /><code>:{r.emoji}:</code></button></td><td>{r.reactions}</td><td>{r.messages}</td><td>{r.knownActors}</td></tr>)}</tbody></table><p className="coverage">{report.actorCoverage} Thread replies are not imported.</p></> : <div className="empty"><BarChart3 size={32} /><h2>No usage imported</h2><p>Inventory and feed are available. Usage coverage has not started.</p></div>)}
+    </main>
+    {selected && <aside className="detail"><div className="detail-header"><strong>Emoji details</strong><button className="icon" aria-label="Close details" onClick={() => set('emoji', '')}><X size={18} /></button></div><Emoji name={selected} size="large" /><h2>:{selected}:</h2>{selectedEmoji && <dl><dt>Added by</dt><dd>{label(selectedEmoji.user_id, selectedEmoji.user_display_name)}</dd><dt>Added</dt><dd>{new Date(selectedEmoji.created * 1000).toLocaleDateString()}</dd><dt>Aliases</dt><dd>{selectedEmoji.synonyms.filter(n => n !== selected).join(', ') || 'None'}</dd></dl>}<h3>Used on messages</h3>{report?.messages.filter(r => r.canonical === selected || r.name === selected).map(r => <a className="message-ref" key={`${r.channel}:${r.messageTs}:${r.name}`} href={isDemo ? undefined : `https://${data.teamDomain}.slack.com/archives/${r.channel}/p${r.messageTs.replace('.', '')}`} target="_blank" rel="noreferrer"><Hash size={14} /><span>{r.channel}<small>{new Date(Number(r.messageTs) * 1000).toLocaleDateString()} · {r.count} reactions</small></span><ArrowUpRight size={14} /></a>)}{!report && <p className="coverage">Usage not imported.</p>}</aside>}
+  </div>
+}
+
+function PrivateWorkspace() {
+  const { data, error, isPending } = useQuery({ queryKey: ['private', 'dataset'], queryFn: async () => {
+    const response = await fetch('/api/data')
+    if (response.status === 401) { client.clear(); location.reload(); throw new Error('Sign-in expired') }
+    if (!response.ok) throw new Error('Workspace data is unavailable')
+    return response.json() as Promise<SiteData>
+  } })
+  if (isPending) return <div className="loading">Loading workspace…</div>
+  if (error) return <div className="loading" role="alert">{error.message}<button onClick={() => client.invalidateQueries({ queryKey: ['private'] })}>Retry</button></div>
+  return <Workspace data={data!} />
+}
+
+function AuthWorkspace() {
+  const { error, refresh } = useWhoami()
+  if (error) return <div className="sign-in" role="alert"><Smile size={36} /><h1>Workspace unavailable</h1><p>The authentication service is not available.</p><button onClick={refresh}>Retry</button><br /><a href="/demo">View synthetic demo</a></div>
+  return <AuthGate loading={<div className="loading">Checking access…</div>} signIn={refresh => <div className="sign-in"><Smile size={36} /><h1>Emoji Workspace</h1><SignInPanel title="Sign in to your workspace" googleUrl="/api/auth/google" oneTap={import.meta.env.VITE_GOOGLE_CLIENT_ID ? { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID } : undefined} onSignedIn={() => { refresh(); client.invalidateQueries({ queryKey: ['private'] }) }} requestAccess /><a href="/demo">View synthetic demo</a></div>}><PrivateWorkspace /></AuthGate>
+}
+
+function App() {
+  return <QueryClientProvider client={client}>{isDemo ? <Workspace data={demoData} /> : <AuthWorkspace />}</QueryClientProvider>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

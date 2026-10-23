@@ -1,0 +1,9 @@
+{
+  "workerName": "example-emoji-site",
+  "origin": "https://emoji.example.com",
+  "databaseName": "example-emoji-auth",
+  "databaseId": "00000000-0000-0000-0000-000000000000",
+  "authDomains": ["example.com"],
+  "adminEmails": ["admin@example.com"],
+  "googleClientId": ""
+}

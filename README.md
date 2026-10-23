@@ -4,6 +4,8 @@ Self-hosted Slack custom emoji digests, avatar emoji, and a live contributor lea
 
 See the [synthetic Slack-style preview][demo]. Names and content are fictional; per-creator reply senders are a format proposal, not the deployed daily format.
 
+An authenticated workspace app is being built under [site/][site], with Feed, Usage, and Catalog views. Run `pnpm site:dev` and open `http://localhost:6140/demo` for synthetic data. Production provisioning and browser verification are not complete.
+
 ## Workflow
 
 Find emoji through [Slackmoji] or [Slackmojis], or prepare your own logo with the included [/slack-emoji skill][skill]. Upload to Slack, then let the bot collect additions into readable weekly threads. Avatar backfill is a separate, explicit CLI operation.
@@ -62,9 +64,24 @@ New-message intents are persisted before posting. Ambiguous failures pause rathe
 
 `pnpm dev -w my-team` uses port 6132 and local storage, but real credentials can still write real Slack messages when triggered. Use an isolated test workspace.
 
+## Usage Tracking (Experimental)
+
+The initial reaction backfill is a local, read-only Slack importer. It requires explicit joined, non-shared public channels and `channels:read` plus `channels:history` access. No scopes are added automatically; ask your administrator to approve any changes. It uses the selected bot token only, never the user-session cookie.
+
+```bash
+pnpm usage backfill -w my-team -c CPUBLIC -s 2026-10-01 -u 2026-10-20
+pnpm usage report -w my-team --exclude-channel CEXCLUDED
+pnpm usage report -w my-team --include-user UALICE
+pnpm usage report -w my-team --exclude-user UEMOJIBOT --exclude-author UEMOJIBOT
+```
+
+Private JSON archives default to `tmp/WORKSPACE-usage.json`; use `-f` for another private path. Do not run concurrent imports into one archive. Reports include reaction leaderboards, known reactors, message links, and first-observed times. Ingestion retains all users and bots, including Emoji Bot, within the explicitly authorized public channels. No identity has a hardcoded exclusion. View filters never discard stored data: omit them for an unfiltered report. `--include-user`/`--exclude-user` filter reacting actors; `--include-author`/`--exclude-author` filter target message authors (user IDs or `bot:BOT_ID`). Incomplete actor lists produce explicitly labeled lower-bound filtered counts. Channel IDs passed via `-c` select collection scope for backfill; `--exclude-channel` affects only the resulting view, not ingestion.
+
+Backfill covers surviving top-level messages only, not thread replies or deleted messages. Message dates are not reaction dates. Re-scans replace snapshots rather than adding counts. The CLI has no live listener, inline parser, dashboard, or automatic collection yet. Archives are pruned to a 90-day message window on import; no background cleanup runs while the CLI is idle. Treat local archives as sensitive and do not publish them.
+
 ## Future Work
 
-[Usage analytics][usage] and a [credential-free transcript renderer / curated emoji feed][renderer] are proposals, not shipped features. Public examples must use synthetic or explicitly approved content, never automatic exports of private workspace data.
+The remaining [usage analytics design][usage] and a [credential-free transcript renderer / curated emoji feed][renderer] are not shipped services. Public examples must use synthetic or explicitly approved content, never automatic exports of private workspace data.
 
 [demo]: docs/demo.html
 [skill]: skills/slack-emoji/SKILL.md
@@ -78,3 +95,4 @@ New-message intents are persisted before posting. Ambiguous failures pause rathe
 [thrds]: https://github.com/runsascoded/thrds
 [usage]: specs/emoji-usage.md
 [renderer]: specs/slack-transcript-renderer.md
+[site]: site/README.md

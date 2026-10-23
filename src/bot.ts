@@ -9,7 +9,7 @@ export async function botTeamId(token: string): Promise<string> {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-async function botApi(
+export async function botApi(
   token: string,
   method: string,
   body: Record<string, unknown> = {},
