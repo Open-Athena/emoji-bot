@@ -8,12 +8,13 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   workspace: { type: 'string', short: 'w' }, 'dry-run': { type: 'boolean', short: 'n', default: false },
 } })
 const action = positionals[0]
-if (!['config', 'deploy', 'migrate', 'sync-secrets', 'import-usage'].includes(action)) throw new Error('usage: site -w NAME config|deploy|migrate|sync-secrets|import-usage [-n]')
+if (!['config', 'create-db', 'deploy', 'migrate', 'sync-secrets', 'import-usage'].includes(action)) throw new Error('usage: site -w NAME config|create-db|deploy|migrate|sync-secrets|import-usage [-n]')
 const workspace = loadWorkspace(values.workspace)
 const root = resolve(process.env.EMOJI_CONFIG_DIR ?? resolve(projectRoot, 'deployments'))
-const site = JSON.parse(readFileSync(resolve(root, `${workspace.name}.site.json`), 'utf8'))
+const siteFile = resolve(root, `${workspace.name}.site.json`)
+const site = JSON.parse(readFileSync(siteFile, 'utf8'))
 if (!/^[a-z0-9-]+$/.test(site.workerName) || !/^[a-z0-9-]+$/.test(site.databaseName) ||
-  !/^[a-f0-9-]{36}$/.test(site.databaseId)) throw new Error('invalid site Worker/database configuration')
+  (action !== 'create-db' && !/^[a-f0-9-]{36}$/.test(site.databaseId))) throw new Error('invalid site Worker/database configuration')
 const origin = new URL(site.origin)
 if (origin.origin !== site.origin || origin.protocol !== 'https:') throw new Error('site origin must be an exact HTTPS origin')
 if (!Array.isArray(site.authDomains) || !site.authDomains.every((v: unknown) => typeof v === 'string') ||
@@ -37,14 +38,23 @@ writeFileSync(configFile, JSON.stringify({ name: site.workerName, main: resolve(
 if (action === 'config') { console.log(configFile); process.exit(0) }
 const secrets = readSecrets(workspace)
 if (!secrets.CLOUDFLARE_API_TOKEN) throw new Error('workspace file requires CLOUDFLARE_API_TOKEN')
-function run(args: string[], input?: string) {
-  const result = spawnSync('pnpm', ['exec', 'wrangler', ...args, '--config', configFile], { cwd: projectRoot,
+function run(args: string[], input?: string, capture = false) {
+  const result = spawnSync('pnpm', ['exec', 'wrangler', ...args, '--config', configFile], { cwd: projectRoot, encoding: 'utf8',
     env: { ...process.env, CLOUDFLARE_API_TOKEN: secrets.CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID: workspace.accountId,
-      CLOUDFLARE_API_KEY: '', CLOUDFLARE_EMAIL: '' }, stdio: input === undefined ? 'inherit' : ['pipe', 'inherit', 'inherit'], input })
+      CLOUDFLARE_API_KEY: '', CLOUDFLARE_EMAIL: '' }, stdio: [input === undefined ? 'inherit' : 'pipe', capture ? 'pipe' : 'inherit', 'inherit'], input })
   if (result.error) throw result.error
+  if (capture) process.stdout.write(result.stdout)
   if (result.status !== 0) process.exit(result.status ?? 1)
+  return result.stdout
 }
-if (action === 'sync-secrets') {
+if (action === 'create-db') {
+  if (/^[a-f0-9-]{36}$/.test(site.databaseId) && !/^0{8}-/.test(site.databaseId)) throw new Error(`${siteFile} already has databaseId ${site.databaseId}`)
+  if (values['dry-run']) { console.log(`would create D1 database ${site.databaseName} and record its id in ${siteFile}`); process.exit(0) }
+  const id = run(['d1', 'create', site.databaseName], undefined, true).match(/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/)?.[0]
+  if (!id) throw new Error('could not parse database id from wrangler output')
+  writeFileSync(siteFile, JSON.stringify({ ...site, databaseId: id }, null, 2) + '\n')
+  console.log(`recorded databaseId ${id} in ${siteFile}`)
+} else if (action === 'sync-secrets') {
   const payload: Record<string, string> = {}
   for (const key of ['TRIGGER_KEY', 'SESSION_SECRET']) {
     if (!secrets[key]) throw new Error(`missing ${key} in workspace secrets`)
@@ -66,5 +76,9 @@ if (action === 'sync-secrets') {
   if (!values['dry-run'] && (!secrets.SESSION_SECRET || !site.googleClientId || !secrets.GOOGLE_CLIENT_SECRET)) {
     throw new Error('provision site auth before deployment: SESSION_SECRET and dedicated Google client ID/secret')
   }
+  const build = spawnSync('pnpm', ['run', 'site:build'], { cwd: projectRoot, stdio: 'inherit',
+    env: { ...process.env, VITE_GOOGLE_CLIENT_ID: site.googleClientId ?? '' } })
+  if (build.error) throw build.error
+  if (build.status !== 0) process.exit(build.status ?? 1)
   run(['deploy', ...(values['dry-run'] ? ['--dry-run'] : [])])
 }

@@ -1,6 +1,6 @@
 # Emoji Workspace
 
-Status: implementation in progress, requested 2026-10-22. Target deployment `emoji.oa.dev`, gated using `@open-athena/auth`. Watchy's compact feed, actor drilldowns, URL-backed filters and explicit public/private boundary are references; its source and deployment history were inspected. Do not copy its credentials or OAuth client.
+Status: deployed 2026-10-23 at `emoji.oa.dev` (`oa-emoji-site` Worker, `oa-emoji-auth` D1, dedicated Google client in the org's auth GCP project). Sign-in is limited to `openathena.ai` plus the D1 allowlist. Usage import, email sign-in and an end-to-end signed-in check remain. Watchy's compact feed, actor drilldowns, URL-backed filters and explicit public/private boundary are references; do not copy its credentials or OAuth client.
 
 ## Architecture
 
@@ -23,4 +23,4 @@ Use a compact neutral interface with fine separators, teal active states and res
 
 Provision a distinct D1 database, Worker service binding, domain route, session secret, Google client registered for the exact production/local callback, and optional email sender. Existing bot-only Cloudflare tokens may not authorize those resources; do not silently fall back to system-wide login. Keep real deployment identifiers and secrets in ignored workspace config.
 
-Require negative authorization tests for feed, usage and asset routes, allowed-host checks for image proxying, filter tests, a production build, and desktop/mobile rendering. Browser inspection currently fails because the available browser plugin references a missing browser-service module; do not label a visual check complete until the connection is repaired.
+Require negative authorization tests for feed, usage and asset routes, allowed-host checks for image proxying, filter tests, a production build, and desktop/mobile rendering. Provision with `pnpm site -w WORKSPACE create-db|migrate|deploy|sync-secrets`; `deploy` builds the frontend with the workspace's Google client ID.

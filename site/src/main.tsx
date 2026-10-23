@@ -101,7 +101,7 @@ function PrivateWorkspace() {
 function AuthWorkspace() {
   const { error, refresh } = useWhoami()
   if (error) return <div className="sign-in" role="alert"><Smile size={36} /><h1>Workspace unavailable</h1><p>The authentication service is not available.</p><button onClick={refresh}>Retry</button><br /><a href="/demo">View synthetic demo</a></div>
-  return <AuthGate loading={<div className="loading">Checking access…</div>} signIn={refresh => <div className="sign-in"><Smile size={36} /><h1>Emoji Workspace</h1><SignInPanel title="Sign in to your workspace" googleUrl="/api/auth/google" oneTap={import.meta.env.VITE_GOOGLE_CLIENT_ID ? { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID } : undefined} onSignedIn={() => { refresh(); client.invalidateQueries({ queryKey: ['private'] }) }} requestAccess /><a href="/demo">View synthetic demo</a></div>}><PrivateWorkspace /></AuthGate>
+  return <AuthGate loading={<div className="loading">Checking access…</div>} signIn={refresh => <div className="sign-in"><Smile size={36} /><h1>Emoji Workspace</h1><SignInPanel title="Sign in to your workspace" googleUrl="/api/auth/google" oneTap={import.meta.env.VITE_GOOGLE_CLIENT_ID ? { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID } : undefined} onSignedIn={() => { refresh(); client.invalidateQueries({ queryKey: ['private'] }) }} classNames={{ root: 'auth-panel', title: 'auth-title', divider: 'auth-divider' }} requestAccess={{ classNames: { form: 'access-form', field: 'access-field', label: 'access-label', input: 'access-input', button: 'access-button', message: 'access-message' } }} /><a href="/demo">View synthetic demo</a></div>}><PrivateWorkspace /></AuthGate>
 }
 
 function App() {
