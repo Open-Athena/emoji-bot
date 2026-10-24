@@ -45,6 +45,20 @@ export interface DigestSlack {
   edit(ts: string, text: string): Promise<void>
 }
 
+/**
+ * Why `next` may not overwrite `existing`, or undefined if it may. A `worker init` ("from now") state can be replaced
+ * by a backfill bootstrap only while nothing has been posted, and only if the backfill ends exactly where tracking began.
+ */
+export function bootstrapConflict(existing: DigestState | undefined, next: DigestState): string | undefined {
+  if (!existing) return undefined
+  if (Object.keys(existing.weeks).length) return 'already bootstrapped: weeks already posted'
+  if (existing.pending) return 'already bootstrapped: a post is pending'
+  if (existing.leaderboard) return 'already bootstrapped: leaderboard already posted'
+  if (existing.channel !== next.channel) return 'already bootstrapped: different channel'
+  if (existing.since !== next.since) return `already bootstrapped: since ${existing.since} != ${next.since}`
+  return undefined
+}
+
 /** Caller serializes runs; persist every successful write before the next side effect. */
 export async function syncDigest(
   all: AdminEmoji[], store: DigestStore, slack: DigestSlack,

@@ -4,7 +4,7 @@ import { getCreds, listEmoji } from './newEmoji'
 import { botTeamId, postMessage, updateMessage } from './bot'
 import { sessionTeamId } from './session'
 import { parsePresentation, weekDay } from './presentation'
-import { DigestState, syncDigest } from './rollup'
+import { DigestState, bootstrapConflict, syncDigest } from './rollup'
 
 export class DigestCoordinator extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve()
@@ -18,7 +18,8 @@ export class DigestCoordinator extends DurableObject<Env> {
       const path = new URL(req.url).pathname
       if (path === '/bootstrap' && req.method === 'POST') {
         const state = await req.json<DigestState>()
-        if (await this.ctx.storage.get('digest')) return new Response('already bootstrapped', { status: 409 })
+        const conflict = bootstrapConflict(await this.ctx.storage.get<DigestState>('digest'), state)
+        if (conflict) return new Response(conflict, { status: 409 })
         if (state.channel !== channelFor(this.env) || !Array.isArray(state.seen) || !state.weeks || !Number.isFinite(state.since)) {
           return new Response('invalid bootstrap', { status: 400 })
         }

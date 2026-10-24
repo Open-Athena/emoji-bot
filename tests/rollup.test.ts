@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { dailyPost, leaderboardPost, pinnedLeaderboardPost } from '../src/formats'
 import { AdminEmoji } from '../src/types'
-import { DigestState, DigestSlack, emojiKey, isoDate, rollupBody, syncDigest, weekSender, weekStart } from '../src/rollup'
+import { DigestState, DigestSlack, bootstrapConflict, emojiKey, isoDate, rollupBody, syncDigest, weekSender, weekStart } from '../src/rollup'
 
 const time = (date: string) => Date.parse(date) / 1000
 function emoji(name: string, date: string, user = 'Alice', alias = false): AdminEmoji {
@@ -206,4 +206,27 @@ test('an unconfigured run never edits a saved pinned target; a new target is exp
   assert.deepEqual(h.calls, [])
   await syncDigest([], h.store, h.slack, { leaderboardTs: 'new-pin' })
   assert.deepEqual(h.calls, [['edit', 'new-pin', '*0 custom emoji* all-time, from 0 people\n\nCounts include aliases and currently existing emoji.']])
+})
+
+test('bootstrap replaces only a pristine from-now state ending where the backfill does', () => {
+  const init: DigestState = { channel: 'C', since: 100, seen: ['a'], weeks: {} }
+  const backfill: DigestState = { channel: 'C', since: 100, seen: ['a', 'b'], weeks: { '2026-01-02': { emoji: [], days: {}, op: { ts: '1.0', text: 'x' } } } }
+  const record = { emoji: [], days: {}, op: { ts: '2.0', text: 'y' } }
+  assert.deepEqual([
+    bootstrapConflict(undefined, backfill),
+    bootstrapConflict(init, backfill),
+    bootstrapConflict({ ...init, weeks: { '2026-10-23': record } }, backfill),
+    bootstrapConflict({ ...init, pending: { week: '2026-10-23', text: 'z' } }, backfill),
+    bootstrapConflict({ ...init, leaderboard: { ts: '3.0', text: 'l' } }, backfill),
+    bootstrapConflict({ ...init, channel: 'D' }, backfill),
+    bootstrapConflict({ ...init, since: 99 }, backfill),
+  ], [
+    undefined,
+    undefined,
+    'already bootstrapped: weeks already posted',
+    'already bootstrapped: a post is pending',
+    'already bootstrapped: leaderboard already posted',
+    'already bootstrapped: different channel',
+    'already bootstrapped: since 99 != 100',
+  ])
 })
