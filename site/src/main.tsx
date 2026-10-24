@@ -17,6 +17,21 @@ import './style.scss'
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 30_000 } } })
 const isDemo = location.pathname === '/demo'
 
+const CLICK_BUCKETS = 10
+
+/** Per-emoji histogram of reaction tallies: bar k is how many messages carried it with k clicks (last bar is k or more). */
+function Clicks({ hist }: { hist: [number, number][] }) {
+  if (!hist.length) return null
+  const bars = Array.from({ length: CLICK_BUCKETS }, () => 0)
+  for (const [k, n] of hist) bars[Math.min(k, CLICK_BUCKETS) - 1] += n
+  const max = Math.max(...bars)
+  return <span className="clicks" aria-label="Messages by reaction count">{bars.map((n, i) => {
+    const k = i + 1 === CLICK_BUCKETS ? `${CLICK_BUCKETS}+` : `${i + 1}`
+    return <Tooltip key={i} label={`${n} message${n === 1 ? '' : 's'} with ${k} click${k === '1' ? '' : 's'}`}>
+      <i style={{ height: n ? `${Math.max(2, n / max * 20)}px` : 0 }} /></Tooltip>
+  })}</span>
+}
+
 function Tooltip({ label, children }: { label: string, children: React.ReactElement }) {
   const [open, setOpen] = useState(false)
   const { refs, floatingStyles, context } = useFloating({ open, onOpenChange: setOpen, placement: 'top' })
@@ -165,7 +180,7 @@ function Workspace({ data }: { data: SiteData }) {
       {view === 'catalog' && <div className="catalog">{data.catalog.filter(matches).map(e => <button className="catalog-item" key={e.name} onClick={() => set('emoji', e.name)}><Emoji name={e.name} size="large" /><code>:{e.name}:</code><span>{label(e.user_id, e.user_display_name)}</span>{!!e.is_alias && <small>alias</small>}</button>)}</div>}
       {view === 'usage' && (report ? <><div className="usage-summary"><strong>{report.leaderboard.reduce((n, r) => n + r.reactions, 0)}</strong><span>{report.metric}</span><strong>{report.leaderboard.reduce((n, r) => n + r.inline, 0)}</strong><span>inline uses</span><span>{report.unattributedReactions} reactions without actor attribution</span></div>
         <div className="chart" aria-label="Reactions and inline uses by message date">{report.byMessageDate.map(d => { const max = Math.max(1, ...report.byMessageDate.map(x => x.reactions + x.inline)); return <div key={d.date}><span>{d.reactions + d.inline}</span><i className="inline-bar" style={{ height: `${d.inline / max * 100}px` }} /><i style={{ height: `${Math.max(2, d.reactions / max * 100)}px` }} /><small>{d.date.slice(5)}</small></div> })}</div>
-        <table><thead><tr><th>Emoji</th><th>Reactions</th><th>Inline</th><th>Messages</th><th>Known actors</th><th /></tr></thead><tbody>{report.leaderboard.filter(r => !search || r.emoji.includes(search)).map(r => <tr key={`${r.emoji}:${r.asset}`}><td><button className="table-emoji" onClick={() => set('emoji', r.emoji)}><Emoji name={r.emoji} /><code>:{r.emoji}:</code></button></td><td>{r.reactions}</td><td>{r.inline}</td><td>{r.messages}</td><td>{r.knownActors}</td><td>{incex('em', r.emoji)}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Emoji</th><th>Reactions</th><th>Inline</th><th>Messages</th><th>Known actors</th><th><Tooltip label={`Messages by reaction count: 1, 2, … ${CLICK_BUCKETS}+ clicks`}><span>Clicks per message</span></Tooltip></th><th /></tr></thead><tbody>{report.leaderboard.filter(r => !search || r.emoji.includes(search)).map(r => <tr key={`${r.emoji}:${r.asset}`}><td><button className="table-emoji" onClick={() => set('emoji', r.emoji)}><Emoji name={r.emoji} /><code>:{r.emoji}:</code></button></td><td>{r.reactions}</td><td>{r.inline}</td><td>{r.messages}</td><td>{r.knownActors}</td><td><Clicks hist={r.clicks} /></td><td>{incex('em', r.emoji)}</td></tr>)}</tbody></table>
         <div className="breakdowns">
           <table><thead><tr><th>People</th><th>Reactions</th><th>Inline</th><th /></tr></thead><tbody>{report.people.filter(p => !search || personName(p.id).toLowerCase().includes(search.toLowerCase())).map(p => <tr key={p.id}><td><span className="name">{personName(p.id)}{usage?.users[p.id]?.bot && <span className="app-badge">BOT</span>}</span></td><td>{p.reactions}</td><td>{p.inline}</td><td>{incex('who', p.id)}</td></tr>)}</tbody></table>
           <table><thead><tr><th>Channels</th><th>Reactions</th><th>Inline</th><th /></tr></thead><tbody>{report.channels.map(c => <tr key={c.id}><td><span className="name">#{channelName(c.id)}{usage?.channels.find(x => x.id === c.id)?.shared && <span className="app-badge">SHARED</span>}</span></td><td>{c.reactions}</td><td>{c.inline}</td><td>{incex('ch', c.id)}</td></tr>)}</tbody></table>

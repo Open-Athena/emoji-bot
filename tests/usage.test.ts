@@ -45,7 +45,7 @@ test('reports count custom reactions and inline use per canonical emoji, by mess
     metric: 'reactions present', timeBasis: 'target message creation time; NOT reaction addition time',
     actorCoverage: 'Reaction counts may exceed the known actor list.', unattributedReactions: 0,
     byMessageDate: [{ date: '2025-10-09', reactions: 2, inline: 0 }, { date: '2025-10-10', reactions: 1, inline: 2 }],
-    leaderboard: [{ emoji: 'parrot', asset: PARROT, reactions: 3, inline: 2, knownActors: 3, messages: 4 }],
+    leaderboard: [{ emoji: 'parrot', asset: PARROT, reactions: 3, inline: 2, knownActors: 3, messages: 4, clicks: [[1, 3]] }],
     people: [{ id: 'UBOB', reactions: 2, inline: 0 }, { id: 'UCAROL', reactions: 0, inline: 2 }, { id: 'UEMOJI', reactions: 1, inline: 0 }],
     channels: [{ id: 'CTWO', reactions: 1, inline: 2 }, { id: 'CONE', reactions: 2, inline: 0 }],
   })
@@ -71,9 +71,21 @@ test('actor filters use known reactors, report unknown attribution, and never cr
   const report = usageReport(input, ctx, { includeUsers: ['UBOB'] })
   assert.deepEqual([report.metric, report.actorCoverage, report.unattributedReactions, report.leaderboard], [
     'known-actor reactions present', 'Unknown actors are excluded; filtered totals can be lower bounds.', 2,
-    [{ emoji: 'parrot', asset: PARROT, reactions: 1, inline: 0, knownActors: 1, messages: 1 }],
+    [{ emoji: 'parrot', asset: PARROT, reactions: 1, inline: 0, knownActors: 1, messages: 1, clicks: [[1, 1]] }],
   ])
   assert.deepEqual(usageReport(input, ctx, { includeUsers: ['UAUTHOR'] }).leaderboard, [])
+})
+
+test('click histograms count messages per reaction tally, folding aliases on one message and dropping hidden bots', () => {
+  const input: UsageRows = {
+    reactions: [reaction('CONE', '1.000001', 'parrot', 3, ['UA', 'UB', 'UC'], 'UX'), reaction('CONE', '1.000001', 'party', 2, ['UD', 'UE'], 'UX'),
+      reaction('CONE', '1.000002', 'parrot', 1, ['UA'], 'UX'), reaction('CONE', '1.000003', 'parrot', 1, ['UB'], 'UX'),
+      reaction('CONE', '1.000004', 'parrot', 2, ['UA', 'UBOTUSER'], 'UX')],
+    inline: [inline('CONE', '1.000005', 'parrot', 4, 'UA')],
+  }
+  const clicks = (filters = {}) => usageReport(input, ctx, filters).leaderboard.map(r => r.clicks)
+  assert.deepEqual(clicks(), [[[1, 2], [2, 1], [5, 1]]])
+  assert.deepEqual(clicks({ hideBots: true }), [[[1, 3], [5, 1]]])
 })
 
 test('emoji filters match canonical identities, so aliases follow their target', () => {

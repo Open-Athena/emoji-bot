@@ -19,6 +19,9 @@ export const demoData: SiteData = {
 export const demoCatalog: Record<string, string> = Object.fromEntries(rows.map(e => [e.name, `https://demo.invalid/${e.name}`]))
 export const demoRows: UsageRows = {
   reactions: rows.map((e, i) => ({ channel: i % 2 ? 'CRESEARCH' : 'CGENERAL', ts: `${e.created}.000001`, name: e.name,
-    count: [8, 3, 12, 4, 7, 10][i], users: i === 2 ? ['UALICE', 'USAM', 'UBOT'] : ['UALICE', 'USAM'], author: 'UALICE', botId: null })),
+    count: [8, 3, 12, 4, 7, 10][i], users: i === 2 ? ['UALICE', 'USAM', 'UBOT'] : ['UALICE', 'USAM'], author: 'UALICE', botId: null })).concat(
+    rows.flatMap((e, i) => [1, 1, 2, 1, 3, 2, 1, 5, 1, 2].slice(0, 4 + i).map((count, j) => ({ channel: j % 2 ? 'CGENERAL' : 'CRESEARCH',
+      ts: `${e.created + 86400 * (j + 1)}.000003`, name: e.name, count: count + (i % 3) * (j % 2), users: ['UALICE', 'USAM'].slice(0, count),
+      author: 'USAM', botId: null })))),
   inline: rows.slice(0, 4).map((e, i) => ({ channel: 'CGENERAL', ts: `${e.created + 3600}.000002`, name: e.name, count: [2, 1, 3, 1][i], author: 'USAM', botId: null })),
 }

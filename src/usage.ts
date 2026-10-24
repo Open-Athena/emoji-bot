@@ -98,9 +98,16 @@ function tally(entries: Iterable<[string, number, number]>, limit: number) {
   return [...m.values()].sort((a, b) => b.reactions + b.inline - (a.reactions + a.inline) || a.id.localeCompare(b.id)).slice(0, limit)
 }
 
+/** `[clicks, messages]` pairs, ascending: how many messages carried the emoji with each reaction count. */
+function clickHistogram(counts: Iterable<number>): [number, number][] {
+  const m = new Map<number, number>()
+  for (const n of counts) m.set(n, (m.get(n) ?? 0) + 1)
+  return [...m].sort(([a], [b]) => a - b)
+}
+
 export function usageReport(rows: UsageRows, ctx: UsageContext, filters: UsageFilters = {}, limit = 100) {
   const { out, actorFiltered, unattributedReactions } = counted(rows, ctx, filters)
-  const totals = new Map<string, { emoji: string, asset: string, reactions: number, inline: number, actors: Set<string>, messages: Set<string> }>()
+  const totals = new Map<string, { emoji: string, asset: string, reactions: number, inline: number, actors: Set<string>, messages: Set<string>, perMessage: Map<string, number> }>()
   const dates = new Map<string, { reactions: number, inline: number }>()
   for (const c of out) {
     const date = new Date(Number(c.ts) * 1000).toISOString().slice(0, 10)
@@ -109,11 +116,13 @@ export function usageReport(rows: UsageRows, ctx: UsageContext, filters: UsageFi
     d.inline += c.inline
     dates.set(date, d)
     const key = JSON.stringify([c.canonical, c.asset])
-    const t = totals.get(key) ?? { emoji: c.canonical, asset: c.asset, reactions: 0, inline: 0, actors: new Set<string>(), messages: new Set<string>() }
+    const t = totals.get(key) ?? { emoji: c.canonical, asset: c.asset, reactions: 0, inline: 0, actors: new Set<string>(), messages: new Set<string>(), perMessage: new Map<string, number>() }
     t.reactions += c.reactions
     t.inline += c.inline
     for (const a of c.actors) t.actors.add(a)
-    t.messages.add(`${c.channel}:${c.ts}`)
+    const msg = `${c.channel}:${c.ts}`
+    t.messages.add(msg)
+    if (c.reactions) t.perMessage.set(msg, (t.perMessage.get(msg) ?? 0) + c.reactions)
     totals.set(key, t)
   }
   return {
@@ -123,7 +132,7 @@ export function usageReport(rows: UsageRows, ctx: UsageContext, filters: UsageFi
     unattributedReactions,
     byMessageDate: [...dates].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date, ...v })),
     leaderboard: [...totals.values()].map(t => ({ emoji: t.emoji, asset: t.asset, reactions: t.reactions, inline: t.inline,
-      knownActors: t.actors.size, messages: t.messages.size }))
+      knownActors: t.actors.size, messages: t.messages.size, clicks: clickHistogram(t.perMessage.values()) }))
       .sort((a, b) => b.reactions + b.inline - (a.reactions + a.inline) || a.emoji.localeCompare(b.emoji) || a.asset.localeCompare(b.asset)),
     /** Known actors: each counts once per reaction they're listed on, plus their inline uses. */
     people: tally(out.flatMap(c => c.inlineActor ? [[c.inlineActor, 0, c.inline] as [string, number, number]]
