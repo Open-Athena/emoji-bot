@@ -1,5 +1,6 @@
 import type { SiteData } from './types'
 import type { AdminEmoji } from '../../src/types'
+import type { UsageRows } from '../../src/usage'
 
 export const demoSymbols: Record<string, string> = { microscope: '🔬', satellite: '🛰️', party: '🎉', disk: '💾', sparkles: '✨', parrot: '🦜', alice: '👩🏽‍🔬', sam: '👨🏻‍💻' }
 const entry = (name: string, user: string, day: string): AdminEmoji => ({ name, user_id: user, user_display_name: user === 'UALICE' ? 'Alice' : 'Sam',
@@ -11,9 +12,13 @@ export const demoData: SiteData = {
   presentation: { avatarEmoji: { UALICE: 'alice', USAM: 'sam' }, contributorNames: { UALICE: 'Alice', USAM: 'Sam' } },
   catalog: rows, weeks: [{ date: '2026-10-16', ts: 'demo', emoji: rows,
     days: [...new Set(rows.map(e => new Date(e.created * 1000).toISOString().slice(0, 10)))].map(date => ({ date, ts: date,
-      emoji: rows.filter(e => new Date(e.created * 1000).toISOString().slice(0, 10) === date) })) }],
-  usage: { version: 1, teamId: 'TDEMO', catalog: {}, coverage: [{ channel: 'CRESEARCH', oldest: '1792108800', latest: '1792627200', observedAt: '2026-10-22T12:00:00Z', threads: 'not-imported', note: 'Synthetic demonstration' }],
-    reactions: rows.map((e, i) => ({ channel: i % 2 ? 'CRESEARCH' : 'CGENERAL', messageTs: `${e.created}.000001`, author: 'UALICE',
-      name: e.name, canonical: e.name, asset: '', count: [8, 3, 12, 4, 7, 10][i], users: ['UALICE', 'USAM'],
-      firstObservedAt: '2026-10-22T12:00:00Z', observedAt: '2026-10-22T12:00:00Z', provenance: 'historical_snapshot' })) },
+      emoji: rows.filter(e => new Date(e.created * 1000).toISOString().slice(0, 10) === date) })) }]
+}
+
+/** Synthetic catalog: demo images are symbols, so every entry gets a placeholder https identity. */
+export const demoCatalog: Record<string, string> = Object.fromEntries(rows.map(e => [e.name, `https://demo.invalid/${e.name}`]))
+export const demoRows: UsageRows = {
+  reactions: rows.map((e, i) => ({ channel: i % 2 ? 'CRESEARCH' : 'CGENERAL', ts: `${e.created}.000001`, name: e.name,
+    count: [8, 3, 12, 4, 7, 10][i], users: ['UALICE', 'USAM'], author: 'UALICE', botId: null })),
+  inline: rows.slice(0, 4).map((e, i) => ({ channel: 'CGENERAL', ts: `${e.created + 3600}.000002`, name: e.name, count: [2, 1, 3, 1][i], author: 'USAM', botId: null })),
 }

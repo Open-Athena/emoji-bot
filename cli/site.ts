@@ -3,12 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { loadWorkspace, readSecrets, projectRoot } from './workspace'
+import { usageDatabaseName } from './deployment'
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   workspace: { type: 'string', short: 'w' }, 'dry-run': { type: 'boolean', short: 'n', default: false },
 } })
 const action = positionals[0]
-if (!['config', 'create-db', 'deploy', 'migrate', 'sync-secrets', 'import-usage'].includes(action)) throw new Error('usage: site -w NAME config|create-db|deploy|migrate|sync-secrets|import-usage [-n]')
+if (!['config', 'create-db', 'deploy', 'migrate', 'sync-secrets'].includes(action)) throw new Error('usage: site -w NAME config|create-db|deploy|migrate|sync-secrets [-n]')
 const workspace = loadWorkspace(values.workspace)
 const root = resolve(process.env.EMOJI_CONFIG_DIR ?? resolve(projectRoot, 'deployments'))
 const siteFile = resolve(root, `${workspace.name}.site.json`)
@@ -26,7 +27,8 @@ writeFileSync(configFile, JSON.stringify({ name: site.workerName, main: resolve(
   account_id: workspace.accountId, compatibility_date: '2026-10-01',
   assets: { directory: resolve(projectRoot, 'site/dist'), binding: 'ASSETS', not_found_handling: 'single-page-application', run_worker_first: ['/api/*'] },
   d1_databases: [{ binding: 'AUTH_DB', database_name: site.databaseName, database_id: site.databaseId,
-    migrations_dir: resolve(projectRoot, 'node_modules/@open-athena/auth/migrations') }],
+    migrations_dir: resolve(projectRoot, 'node_modules/@open-athena/auth/migrations') },
+    ...(workspace.usageDatabaseId ? [{ binding: 'USAGE', database_name: usageDatabaseName(workspace), database_id: workspace.usageDatabaseId }] : [])],
   kv_namespaces: [{ binding: 'DATA', id: workspace.kvNamespaceId }],
   services: [{ binding: 'BOT', service: workspace.workerName }],
   routes: [{ pattern: origin.hostname, custom_domain: true }],
@@ -63,12 +65,6 @@ if (action === 'create-db') {
   if (secrets.GOOGLE_CLIENT_SECRET) payload.GOOGLE_CLIENT_SECRET = secrets.GOOGLE_CLIENT_SECRET
   if (values['dry-run']) console.log(`would sync ${Object.keys(payload).join(', ')} (values hidden)`)
   else run(['secret', 'bulk'], JSON.stringify(payload))
-} else if (action === 'import-usage') {
-  const file = resolve(projectRoot, `tmp/${workspace.name}-usage.json`)
-  const archive = JSON.parse(readFileSync(file, 'utf8'))
-  if (archive.version !== 1 || archive.teamId !== workspace.teamId) throw new Error('usage archive workspace mismatch')
-  if (values['dry-run']) console.log('would upload normalized usage archive to private KV')
-  else run(['kv', 'key', 'put', 'usage/archive', '--binding', 'DATA', '--path', file, '--remote'])
 } else if (action === 'migrate') {
   if (values['dry-run']) run(['d1', 'migrations', 'list', site.databaseName, '--remote'])
   else run(['d1', 'migrations', 'apply', site.databaseName, '--remote'])

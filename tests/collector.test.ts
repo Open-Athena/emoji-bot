@@ -1,31 +1,8 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { collect, enqueue, inlineEmoji, RateLimited, status, type SlackMessage } from '../src/collector'
 import { toTs } from '../src/intervals'
-
-/** Minimal D1 over node:sqlite, with the real migration. */
-function d1() {
-  const db = new DatabaseSync(':memory:')
-  for (const file of ['0001_init.sql', '0002_rescan.sql']) db.exec(readFileSync(new URL(`../migrations/usage/${file}`, import.meta.url), 'utf8'))
-  class Stmt {
-    constructor(readonly sql: string, readonly params: any[] = []) {}
-    bind(...params: any[]) { return new Stmt(this.sql, params) }
-    async all() { return { results: db.prepare(this.sql).all(...this.params) } }
-    async first() { return db.prepare(this.sql).get(...this.params) ?? null }
-    async run() { return this.runSync() }
-    runSync() { return { meta: { changes: Number(db.prepare(this.sql).run(...this.params).changes) } } }
-  }
-  const api = {
-    prepare: (sql: string) => new Stmt(sql),
-    batch: async (stmts: Stmt[]) => {
-      db.exec('BEGIN')
-      try { const out = stmts.map(s => s.runSync()); db.exec('COMMIT'); return out } catch (e) { db.exec('ROLLBACK'); throw e }
-    },
-  }
-  return { d1: api as unknown as D1Database, rows: (sql: string, ...p: any[]) => db.prepare(sql).all(...p) as any[] }
-}
+import { d1 } from './d1'
 
 const T0 = 1_760_000_000
 const ts = (offset: number) => `${T0 + offset}.000100`

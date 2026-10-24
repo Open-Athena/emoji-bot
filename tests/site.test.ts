@@ -3,6 +3,8 @@ import { strict as assert } from 'node:assert'
 import { createGate } from '@open-athena/auth'
 import { memoryGrantStore } from '@open-athena/auth/testing'
 import { handleRequest, type SiteEnv } from '../site/worker/index'
+import { collect, enqueue } from '../src/collector'
+import { d1 } from './d1'
 
 function harness() {
   let reads = 0
@@ -19,7 +21,7 @@ function harness() {
 
 test('private data and image routes fail closed before touching bot data', async () => {
   const h = harness()
-  for (const path of ['/api/data', '/api/emoji?name=parrot']) {
+  for (const path of ['/api/data', '/api/emoji?name=parrot', '/api/usage', '/api/usage/messages?emoji=parrot']) {
     const req = new Request(`https://example.org${path}`)
     const unconfigured = await handleRequest(req, h.env, null)
     assert.equal(unconfigured.status, 503)
@@ -35,7 +37,7 @@ test('private data and image routes fail closed before touching bot data', async
 test('an authenticated grant without internal scope cannot read feed or images', async () => {
   const h = harness()
   const { token } = await h.gate.mint({ scopes: ['other'], createdBy: 'test' })
-  for (const path of ['/api/data', '/api/emoji?name=parrot']) {
+  for (const path of ['/api/data', '/api/emoji?name=parrot', '/api/usage', '/api/usage/messages?emoji=parrot']) {
     const response = await handleRequest(new Request(`https://example.org${path}`, { headers: { Authorization: `Bearer ${token}` } }), h.env, h.gate)
     assert.equal(response.status, 403)
     assert.deepEqual(await response.json(), { error: 'forbidden' })
@@ -50,7 +52,7 @@ test('authorized feed projects out operational state and revocation ends access 
   const response = await handleRequest(request(), h.env, h.gate)
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
-  assert.deepEqual(await response.json(), { teamDomain: 'example', channel: 'CEXAMPLE', presentation: {}, weeks: [], catalog: [], usage: null, observedAt: null })
+  assert.deepEqual(await response.json(), { teamDomain: 'example', channel: 'CEXAMPLE', presentation: {}, weeks: [], catalog: [], observedAt: null })
   assert.equal(h.reads(), 1)
   await h.gate.revoke(grant.id)
   const revoked = await handleRequest(request(), h.env, h.gate)
@@ -93,4 +95,42 @@ test('authorized images stream from the catalog without reading bot state', asyn
   } finally {
     globalThis.fetch = realFetch
   }
+})
+
+test('authorized usage reports come from collected rows, filtered per request', async () => {
+  const h = harness()
+  const { d1: db } = d1()
+  const T0 = 1_760_000_000
+  const ts = (o: number) => `${T0 + o}.000100`
+  const slack = async (method: string) => {
+    if (method === 'conversations.list') return { ok: true, channels: [{ id: 'CA', name: 'alpha', created: T0 }] }
+    return { ok: true, has_more: false, messages: [
+      { ts: ts(10), user: 'U1', reactions: [{ name: 'party', count: 2, users: ['U2', 'U3'] }, { name: 'thumbsup', count: 1, users: ['U2'] }] },
+      { ts: ts(90000), user: 'U2', text: 'nice :parrot:' },
+    ] }
+  }
+  await enqueue(db, { oldest: T0, latest: T0 + 100000 }, T0 + 100000)
+  await collect(db, slack, { now: T0 + 100000 })
+  const catalog = [{ name: 'parrot', url: 'https://emoji.slack-edge.com/T/parrot.png', is_alias: 0, alias_for: '', team_id: 'TEXAMPLE' },
+    { name: 'party', url: '', is_alias: 1, alias_for: 'parrot', team_id: 'TEXAMPLE' }]
+  h.env.USAGE = db
+  h.env.DATA = { list: async () => ({ keys: [{ name: 'snapshots/x' }], list_complete: true }), get: async () => catalog } as unknown as KVNamespace
+  const { token } = await h.gate.mint({ scopes: ['internal'], createdBy: 'test' })
+  const get = async (path: string) => {
+    const r = await handleRequest(new Request(`https://example.org${path}`, { headers: { Authorization: `Bearer ${token}` } }), h.env, h.gate)
+    assert.equal(r.headers.get('Cache-Control'), 'no-store')
+    return [r.status, await r.json() as any] as const
+  }
+  const [status, body] = await get('/api/usage')
+  assert.equal(status, 200)
+  assert.deepEqual([body.report.leaderboard, body.report.byMessageDate, body.channels.map((c: any) => [c.id, c.name, c.messages])], [
+    [{ emoji: 'parrot', asset: 'https://emoji.slack-edge.com/T/parrot.png', reactions: 2, inline: 1, knownActors: 2, messages: 2 }],
+    [{ date: '2025-10-09', reactions: 2, inline: 0 }, { date: '2025-10-10', reactions: 0, inline: 1 }],
+    [['CA', 'alpha', 2]],
+  ])
+  assert.deepEqual((await get('/api/usage?since=2025-10-10'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[0, 1]])
+  assert.deepEqual((await get('/api/usage?users=U3'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[1, 0]])
+  assert.deepEqual(await get('/api/usage/messages?emoji=parrot'), [200, [
+    { channel: 'CA', ts: ts(90000), reactions: 0, inline: 1 }, { channel: 'CA', ts: ts(10), reactions: 2, inline: 0 }]])
+  assert.deepEqual(await get('/api/usage?since=yesterday'), [400, { error: 'invalid since' }])
 })

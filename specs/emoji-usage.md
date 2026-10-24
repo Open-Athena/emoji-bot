@@ -14,6 +14,7 @@ Runs inside the bot Worker on a per-minute cron; no laptop or GitHub Actions inv
 - **Rows**: messages (channel, ts, thread, author, author team, bot ID, subtype; no text), reactions (name, count, known users, first/last observed), inline emoji (name, count, parsed from rich-text blocks, falling back to `:name:` tokens). Identity resolution against the catalog happens at report time.
 - **Budget**: about 40 Slack calls per run (Tier 3 is about 50 per minute); a 429 pauses collection until `Retry-After`.
 - **Rescan**: `--rescan` jobs re-read their whole range regardless of coverage (picking up reaction/edit/deletion changes in older history), tracking their own per-channel progress so they are equally resumable.
+- **Reporting**: the site Worker binds `USAGE` read-only-in-practice and serves `/api/usage` (report + per-channel coverage + collection progress) and `/api/usage/messages?emoji=` with per-request date/channel/actor/author filters; identities resolve against the current catalog (aliases fold into their target; emoji deleted from the catalog are not counted).
 - **Control**: `pnpm usage -w WS enqueue [-c CHANNEL...] [-l LATEST] (-o OLDEST|all | -b DURATION) [-r]`, `status`, `run`, through the bot's bearer-protected `/usage/*` routes.
 
 ## Existing system

@@ -1,12 +1,15 @@
 import { hasScope, type Gate } from '@open-athena/auth'
 import type { DigestState } from '../../src/rollup'
 import type { SiteData } from '../src/types'
-import type { UsageArchive } from '../../src/usage'
+import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows } from '../../src/usage'
+import { status as collectorStatus } from '../../src/collector'
+import { toTs } from '../../src/intervals'
 import { gateFor, handleAuth } from './auth'
 
 export interface SiteEnv {
   AUTH_DB: D1Database
   DATA: KVNamespace
+  USAGE?: D1Database
   BOT: Fetcher
   ASSETS: Fetcher
   SESSION_SECRET?: string
@@ -53,10 +56,50 @@ export async function dataset(env: SiteEnv): Promise<SiteData> {
     })),
   }))
   const { catalog, latest } = await latestCatalog(env)
-  const usage = await env.DATA.get<UsageArchive>('usage/archive', 'json')
-  if (usage && usage.teamId !== env.TEAM_ID) throw new Error('dataset workspace mismatch')
   return { teamDomain: env.TEAM_DOMAIN, channel: state.channel, presentation: JSON.parse(env.PRESENTATION ?? '{}'),
-    weeks, catalog, usage, observedAt: latest?.slice('snapshots/'.length) ?? null }
+    weeks, catalog, observedAt: latest?.slice('snapshots/'.length) ?? null }
+}
+
+/** Day bounds (`YYYY-MM-DD`, UTC, `until` inclusive) as message-ts strings. */
+function tsRange(params: URLSearchParams): [string, string] {
+  const day = (key: string) => {
+    const v = params.get(key)
+    if (!v) return undefined
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new RangeError(`invalid ${key}`)
+    return Date.parse(`${v}T00:00:00Z`) / 1000
+  }
+  const since = day('since'), until = day('until')
+  return [since === undefined ? toTs(0) : toTs(since), until === undefined ? '9999999999.999999' : toTs(until + 86400)]
+}
+
+async function usageRows(db: D1Database, [lo, hi]: [string, string]): Promise<UsageRows> {
+  const join = 'JOIN messages m ON m.channel = x.channel AND m.ts = x.ts WHERE x.ts >= ? AND x.ts < ?'
+  const reactions = (await db.prepare(`SELECT x.channel, x.ts, x.name, x.count, x.users, m.author, m.bot_id AS botId FROM reactions x ${join}`)
+    .bind(lo, hi).all<any>()).results
+  const inline = (await db.prepare(`SELECT x.channel, x.ts, x.name, x.count, m.author, m.bot_id AS botId FROM inline_emoji x ${join}`)
+    .bind(lo, hi).all<any>()).results
+  return { reactions: reactions.map(r => ({ ...r, users: JSON.parse(r.users) })), inline }
+}
+
+async function usageResponse(url: URL, env: SiteEnv): Promise<Response> {
+  if (!env.USAGE) return Response.json({ error: 'usage not configured' }, { status: 404 })
+  let range: [string, string]
+  try { range = tsRange(url.searchParams) } catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }) }
+  const [rows, { catalog }] = await Promise.all([usageRows(env.USAGE, range), latestCatalog(env)])
+  const index = catalogIndex(catalog)
+  const filters = parseFilters(url.searchParams)
+  if (url.pathname === '/api/usage/messages') {
+    const emoji = url.searchParams.get('emoji')
+    if (!emoji) return Response.json({ error: 'emoji required' }, { status: 400 })
+    return Response.json(usageMessages(rows, index, filters, emoji))
+  }
+  const s = await collectorStatus(env.USAGE)
+  return Response.json({
+    report: usageReport(rows, index, filters),
+    channels: s.channels.map(c => ({ id: c.id, name: c.name, shared: !!c.is_ext_shared, messages: c.messages, coverage: c.coverage })),
+    collection: { lastRun: s.lastRun, pendingThreads: s.pendingThreads,
+      jobs: s.jobs.map(j => ({ id: j.id, channels: j.channels, oldest: j.oldest, latest: j.latest, rescan: !!j.rescan, remainingGaps: j.remainingGaps, done: !!j.completed_at })) },
+  })
 }
 
 function privateResponse(response: Response): Response {
@@ -77,6 +120,7 @@ export async function handleRequest(request: Request, env: SiteEnv, gate: Gate |
   if (!hasScope(auth, 'internal')) return privateResponse(Response.json({ error: 'forbidden' }, { status: 403 }))
   if (request.method !== 'GET') return privateResponse(new Response('method not allowed', { status: 405 }))
   if (url.pathname === '/api/data') return privateResponse(Response.json(await dataset(env)))
+  if (url.pathname === '/api/usage' || url.pathname === '/api/usage/messages') return privateResponse(await usageResponse(url, env))
   if (url.pathname === '/api/emoji') {
     const name = url.searchParams.get('name')
     const entry = (await latestCatalog(env)).catalog.find(e => e.name === name)
