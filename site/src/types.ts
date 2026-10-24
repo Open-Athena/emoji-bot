@@ -20,3 +20,5 @@ export interface UsageData {
 }
 
 export interface UsageMessage { channel: string, ts: string, reactions: number, inline: number }
+
+export interface WorkspaceUser { id: string, name: string, handle: string, bot: boolean }

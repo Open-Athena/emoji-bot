@@ -9,7 +9,8 @@ import { keepPreviousData } from '@tanstack/react-query'
 import { FILTER_KEYS, parseFilters, usageMessages, usageReport } from '../../src/usage'
 import { byUser } from '../../src/formats'
 import type { AdminEmoji } from '../../src/types'
-import type { SiteData, UsageData, UsageMessage } from './types'
+import type { SiteData, UsageData, UsageMessage, WorkspaceUser } from './types'
+import { Picker, type PickOption } from './Picker'
 import { demoCatalog, demoData, demoRows, demoSymbols } from './demo'
 import './style.scss'
 
@@ -69,6 +70,9 @@ function demoMessages(qs: string, emoji: string): UsageMessage[] {
   return usageMessages(rows, { catalog: demoCatalog, bots: new Set(['UBOT']) }, filters, emoji)
 }
 
+const DEMO_USERS: WorkspaceUser[] = [{ id: 'UALICE', name: 'Alice', handle: 'alice', bot: false },
+  { id: 'USAM', name: 'Sam', handle: 'sam', bot: false }, { id: 'UBOT', name: 'Robot', handle: 'robot', bot: true }]
+
 function collectionSummary(usage: UsageData): string {
   const covered = usage.channels.filter(c => c.coverage.length).length
   const pending = usage.collection.jobs.filter(j => !j.done)
@@ -96,7 +100,10 @@ function Workspace({ data }: { data: SiteData }) {
     queryFn: () => getJson<UsageData>(`/api/usage?${usageQs}`), placeholderData: keepPreviousData })
   const messagesQuery = useQuery({ queryKey: ['private', 'usage-messages', selected, usageQs], enabled: !isDemo && !!selected,
     queryFn: () => getJson<UsageMessage[]>(`/api/usage/messages?${usageQs}&emoji=${encodeURIComponent(selected!)}`) })
+  const usersQuery = useQuery({ queryKey: ['private', 'users'], enabled: !isDemo && view === 'usage', staleTime: 3_600_000,
+    queryFn: () => getJson<WorkspaceUser[]>('/api/users') })
   const usage = isDemo ? demoUsage(usageQs) : usageQuery.data
+  const workspaceUsers = isDemo ? DEMO_USERS : usersQuery.data ?? []
   const selectedMessages = isDemo ? (selected ? demoMessages(usageQs, selected) : undefined) : messagesQuery.data
   const report = usage?.report
   const channelName = (id: string) => usage?.channels.find(c => c.id === id)?.name ?? id
@@ -104,7 +111,13 @@ function Workspace({ data }: { data: SiteData }) {
     (!u.until || ts < Date.parse(`${u.until}T00:00:00Z`) / 1000 + 86400)
   const names = data.presentation.contributorNames ?? {}
   const label = (id: string, fallback?: string) => names[id] ?? fallback ?? id
-  const personName = (id: string) => usage?.users[id]?.name ?? names[id] ?? id
+  const personName = (id: string) => usage?.users[id]?.name ?? workspaceUsers.find(w => w.id === id)?.name ?? names[id] ?? id
+  const peopleOptions: PickOption[] = workspaceUsers.map(w => ({ id: w.id, label: w.name, hint: `@${w.handle}`, badge: w.bot ? 'BOT' : undefined }))
+  const pickerOptions: Record<Dim, PickOption[]> = {
+    who: peopleOptions, by: peopleOptions,
+    ch: (usage?.channels ?? []).map(c => ({ id: c.id, label: `#${c.name}`, badge: c.shared ? 'SHARED' : undefined })),
+    em: data.catalog.filter(e => !e.is_alias && !e.unavailable).map(e => ({ id: e.name, label: `:${e.name}:`, icon: <Emoji name={e.name} /> })),
+  }
   const chipLabel = (dim: Dim, id: string) => dim === 'ch' ? `#${channelName(id)}` : dim === 'em' ? `:${id}:` : personName(id)
   const chips = DIMS.flatMap(d => [...u[d]].flatMap(([id, state]) => state === 'off' ? [] : [{ d, id, state }]))
   const incex = (dim: Dim, id: string) => <span className="incex">{(['in', 'out'] as const).map(state =>
@@ -136,6 +149,8 @@ function Workspace({ data }: { data: SiteData }) {
           : <select aria-label="Contributor" value={u.creator ?? ''} onChange={e => set('creator', e.target.value)}><option value="">All contributors</option>{byUser(data.catalog).map(([id, es]) => <option key={id} value={id}>{label(id, es[0].user_display_name)}</option>)}</select>}
       </div>
       {filterOpen && <section className="filters"><label>From<input type="date" value={u.since ?? ''} onChange={e => set('since', e.target.value)} /></label><label>Through<input type="date" value={u.until ?? ''} onChange={e => set('until', e.target.value)} /></label></section>}
+      {view === 'usage' && <div className="pickers">{DIMS.map(d => <Picker key={d} label={FILTER_KEYS[d]} options={pickerOptions[d]} selected={u[d]}
+        placeholder={`${FILTER_KEYS[d]}…`} onPick={(id, state) => toggle(d, id, state)} />)}</div>}
       {view === 'usage' && !!chips.length && <div className="chips">{chips.map(c => <span className={`chip ${c.state}`} key={`${c.d}:${c.id}`}>
         {FILTER_KEYS[c.d]}: {c.state === 'out' ? 'not ' : ''}{chipLabel(c.d, c.id)}
         <button className="icon small" aria-label="Remove filter" onClick={() => toggle(c.d, c.id, c.state as 'in' | 'out')}><X size={12} /></button></span>)}

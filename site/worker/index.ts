@@ -127,6 +127,12 @@ export async function handleRequest(request: Request, env: SiteEnv, gate: Gate |
   if (request.method !== 'GET') return privateResponse(new Response('method not allowed', { status: 405 }))
   if (url.pathname === '/api/data') return privateResponse(Response.json(await dataset(env)))
   if (url.pathname === '/api/usage' || url.pathname === '/api/usage/messages') return privateResponse(await usageResponse(url, env))
+  if (url.pathname === '/api/users') {
+    if (!env.USAGE) return privateResponse(Response.json([]))
+    const users = await env.USAGE.prepare(`SELECT id, COALESCE(NULLIF(display_name, ''), real_name, name) AS name, name AS handle, is_bot
+      FROM users WHERE deleted = 0 ORDER BY name`).all<{ id: string, name: string, handle: string, is_bot: number }>()
+    return privateResponse(Response.json(users.results.map(u => ({ id: u.id, name: u.name, handle: u.handle, bot: !!u.is_bot }))))
+  }
   if (url.pathname === '/api/emoji') {
     const name = url.searchParams.get('name')
     const entry = (await latestCatalog(env)).catalog.find(e => e.name === name)
