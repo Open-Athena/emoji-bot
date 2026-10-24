@@ -129,7 +129,7 @@ test('authorized usage reports come from collected rows, filtered per request', 
     [['CA', 'alpha', 2]],
   ])
   assert.deepEqual((await get('/api/usage?since=2025-10-10'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[0, 1]])
-  assert.deepEqual((await get('/api/usage?users=U3'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[1, 0]])
+  assert.deepEqual((await get('/api/usage?who=U3'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[1, 0]])
   assert.deepEqual(await get('/api/usage/messages?emoji=parrot'), [200, [
     { channel: 'CA', ts: ts(90000), reactions: 0, inline: 1 }, { channel: 'CA', ts: ts(10), reactions: 2, inline: 0 }]])
   assert.deepEqual(await get('/api/usage?since=yesterday'), [400, { error: 'invalid since' }])

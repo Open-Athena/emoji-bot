@@ -85,17 +85,23 @@ async function usageResponse(url: URL, env: SiteEnv): Promise<Response> {
   if (!env.USAGE) return Response.json({ error: 'usage not configured' }, { status: 404 })
   let range: [string, string]
   try { range = tsRange(url.searchParams) } catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }) }
-  const [rows, { catalog }] = await Promise.all([usageRows(env.USAGE, range), latestCatalog(env)])
-  const index = catalogIndex(catalog)
+  const [rows, { catalog }, users] = await Promise.all([usageRows(env.USAGE, range), latestCatalog(env),
+    env.USAGE.prepare('SELECT id, name, real_name, display_name, is_bot FROM users').all<{ id: string, name: string, real_name: string | null, display_name: string | null, is_bot: number }>()])
+  const ctx = { catalog: catalogIndex(catalog), bots: new Set(users.results.filter(u => u.is_bot).map(u => u.id)) }
   const filters = parseFilters(url.searchParams)
   if (url.pathname === '/api/usage/messages') {
     const emoji = url.searchParams.get('emoji')
     if (!emoji) return Response.json({ error: 'emoji required' }, { status: 400 })
-    return Response.json(usageMessages(rows, index, filters, emoji))
+    return Response.json(usageMessages(rows, ctx, filters, emoji))
   }
   const s = await collectorStatus(env.USAGE)
+  const report = usageReport(rows, ctx, filters)
+  const shown = new Set([...report.people.map(p => p.id), ...filters.includeUsers ?? [], ...filters.excludeUsers ?? [],
+    ...filters.includeAuthors ?? [], ...filters.excludeAuthors ?? []])
   return Response.json({
-    report: usageReport(rows, index, filters),
+    report,
+    users: Object.fromEntries(users.results.filter(u => shown.has(u.id))
+      .map(u => [u.id, { name: u.display_name || u.real_name || u.name, bot: !!u.is_bot }])),
     channels: s.channels.map(c => ({ id: c.id, name: c.name, shared: !!c.is_ext_shared, messages: c.messages, coverage: c.coverage })),
     collection: { lastRun: s.lastRun, pendingThreads: s.pendingThreads,
       jobs: s.jobs.map(j => ({ id: j.id, channels: j.channels, oldest: j.oldest, latest: j.latest, rescan: !!j.rescan, remainingGaps: j.remainingGaps, done: !!j.completed_at })) },

@@ -2,10 +2,11 @@ import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { AuthGate, SignInPanel, useWhoami } from '@open-athena/auth/react'
-import { ArrowLeft, ArrowUpRight, BarChart3, ChevronDown, ChevronRight, Grid2X2, Hash, ListFilter, LogOut, MessageSquare, Search, Smile, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BarChart3, ChevronDown, ChevronRight, Grid2X2, Hash, ListFilter, LogOut, MessageSquare, Minus, Plus, Search, Smile, X } from 'lucide-react'
+import { boolParam, defStringParam, enumParam, stringParam, tagFilterParam, useUrlStates, type TagFilters } from 'use-prms'
 import { useFloating, useHover, useFocus, useInteractions, FloatingPortal } from '@floating-ui/react'
 import { keepPreviousData } from '@tanstack/react-query'
-import { parseFilters, usageMessages, usageReport } from '../../src/usage'
+import { FILTER_KEYS, parseFilters, usageMessages, usageReport } from '../../src/usage'
 import { byUser } from '../../src/formats'
 import type { AdminEmoji } from '../../src/types'
 import type { SiteData, UsageData, UsageMessage } from './types'
@@ -14,7 +15,6 @@ import './style.scss'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 30_000 } } })
 const isDemo = location.pathname === '/demo'
-const initial = new URLSearchParams(location.search)
 
 function Tooltip({ label, children }: { label: string, children: React.ReactElement }) {
   const [open, setOpen] = useState(false)
@@ -29,7 +29,17 @@ function Emoji({ name, size = 'normal' }: { name: string, size?: 'normal' | 'lar
   </span></Tooltip>
 }
 
-const USAGE_KEYS = ['since', 'until', 'channels', 'excludeChannels', 'users', 'excludeUsers', 'authors', 'excludeAuthors']
+const urlSpec = {
+  view: enumParam('feed', ['feed', 'usage', 'catalog'] as const),
+  q: defStringParam(''), emoji: stringParam(), creator: stringParam(), since: stringParam(), until: stringParam(),
+  ch: tagFilterParam<string>(), who: tagFilterParam<string>(), by: tagFilterParam<string>(), em: tagFilterParam<string>(),
+  bots: boolParam,
+}
+type Dim = keyof typeof FILTER_KEYS
+const DIMS = Object.keys(FILTER_KEYS) as Dim[]
+type Scalar = 'view' | 'q' | 'emoji' | 'creator' | 'since' | 'until'
+/** The server reads the same tag-filter syntax (`a -b`). */
+const tokens = (m: TagFilters<string>) => [...m].filter(([, state]) => state !== 'off').map(([k, state]) => (state === 'out' ? `-${k}` : k)).join(' ')
 
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(path)
@@ -48,14 +58,15 @@ function demoFiltered(qs: string) {
 }
 function demoUsage(qs: string): UsageData {
   const { rows, filters } = demoFiltered(qs)
-  return { report: usageReport(rows, demoCatalog, filters),
+  return { report: usageReport(rows, { catalog: demoCatalog, bots: new Set(['UBOT']) }, filters),
+    users: { UALICE: { name: 'Alice', bot: false }, USAM: { name: 'Sam', bot: false }, UBOT: { name: 'Robot', bot: true } },
     channels: [{ id: 'CGENERAL', name: 'general', shared: false, messages: 6, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] },
       { id: 'CRESEARCH', name: 'research', shared: false, messages: 4, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] }],
     collection: { lastRun: null, pendingThreads: 0, jobs: [] } }
 }
 function demoMessages(qs: string, emoji: string): UsageMessage[] {
   const { rows, filters } = demoFiltered(qs)
-  return usageMessages(rows, demoCatalog, filters, emoji)
+  return usageMessages(rows, { catalog: demoCatalog, bots: new Set(['UBOT']) }, filters, emoji)
 }
 
 function collectionSummary(usage: UsageData): string {
@@ -66,20 +77,21 @@ function collectionSummary(usage: UsageData): string {
 }
 
 function Workspace({ data }: { data: SiteData }) {
-  const [params, setParams] = useState(initial)
+  const { values: u, setValues } = useUrlStates(urlSpec)
   const [openWeek, setOpenWeek] = useState<string | null>(data.weeks[0]?.date ?? null)
   const [filterOpen, setFilterOpen] = useState(false)
-  const view = params.get('view') ?? 'feed'
-  const search = params.get('q') ?? ''
-  const selected = params.get('emoji')
-  const set = (key: string, value: string) => {
-    const next = new URLSearchParams(params)
-    if (value) next.set(key, value); else next.delete(key)
-    history.replaceState(null, '', `${location.pathname}?${next}`)
-    setParams(next)
+  const { view, q: search, emoji: selected } = u
+  const set = (key: Scalar, value: string) => setValues({ [key]: value || undefined })
+  const toggle = (dim: Dim, id: string, state: 'in' | 'out') => {
+    const next = new Map(u[dim])
+    if (next.get(id) === state) next.delete(id); else next.set(id, state)
+    setValues({ [dim]: next })
   }
-  const values = (key: string) => (params.get(key) ?? '').split(',').map(s => s.trim()).filter(Boolean)
-  const usageQs = new URLSearchParams(USAGE_KEYS.flatMap(k => params.get(k) ? [[k, params.get(k)!]] : [])).toString()
+  const usageQs = new URLSearchParams([
+    ...(['since', 'until'] as const).flatMap(k => u[k] ? [[k, u[k]!]] : []),
+    ...DIMS.flatMap(d => tokens(u[d]) ? [[d, tokens(u[d])]] : []),
+    ...(u.bots ? [['bots', '']] : []),
+  ]).toString()
   const usageQuery = useQuery({ queryKey: ['private', 'usage', usageQs], enabled: !isDemo && (view === 'usage' || !!selected),
     queryFn: () => getJson<UsageData>(`/api/usage?${usageQs}`), placeholderData: keepPreviousData })
   const messagesQuery = useQuery({ queryKey: ['private', 'usage-messages', selected, usageQs], enabled: !isDemo && !!selected,
@@ -88,12 +100,20 @@ function Workspace({ data }: { data: SiteData }) {
   const selectedMessages = isDemo ? (selected ? demoMessages(usageQs, selected) : undefined) : messagesQuery.data
   const report = usage?.report
   const channelName = (id: string) => usage?.channels.find(c => c.id === id)?.name ?? id
-  const dateMatches = (ts: number) => (!params.get('since') || ts >= Date.parse(`${params.get('since')}T00:00:00Z`) / 1000) &&
-    (!params.get('until') || ts < Date.parse(`${params.get('until')}T00:00:00Z`) / 1000 + 86400)
+  const dateMatches = (ts: number) => (!u.since || ts >= Date.parse(`${u.since}T00:00:00Z`) / 1000) &&
+    (!u.until || ts < Date.parse(`${u.until}T00:00:00Z`) / 1000 + 86400)
   const names = data.presentation.contributorNames ?? {}
   const label = (id: string, fallback?: string) => names[id] ?? fallback ?? id
+  const personName = (id: string) => usage?.users[id]?.name ?? names[id] ?? id
+  const chipLabel = (dim: Dim, id: string) => dim === 'ch' ? `#${channelName(id)}` : dim === 'em' ? `:${id}:` : personName(id)
+  const chips = DIMS.flatMap(d => [...u[d]].flatMap(([id, state]) => state === 'off' ? [] : [{ d, id, state }]))
+  const incex = (dim: Dim, id: string) => <span className="incex">{(['in', 'out'] as const).map(state =>
+    <Tooltip key={state} label={state === 'in' ? `Only ${chipLabel(dim, id)}` : `Exclude ${chipLabel(dim, id)}`}>
+      <button className={`icon small ${u[dim].get(id) === state ? 'on' : ''}`} aria-label={state === 'in' ? 'Only this' : 'Exclude'}
+        onClick={e => { e.stopPropagation(); toggle(dim, id, state) }}>{state === 'in' ? <Plus size={13} /> : <Minus size={13} />}</button>
+    </Tooltip>)}</span>
   const matches = (e: AdminEmoji) => `${e.name} ${label(e.user_id, e.user_display_name)}`.toLowerCase().includes(search.toLowerCase()) &&
-    (!params.get('creator') || e.user_id === params.get('creator')) && dateMatches(e.created)
+    (!u.creator || e.user_id === u.creator) && dateMatches(e.created)
   const current = new Map(data.catalog.map(e => [e.name, e]))
   const selectedEmoji = data.catalog.find(e => e.name === selected)
   const link = (ts?: string) => ts && !isDemo ? `https://${data.teamDomain}.slack.com/archives/${data.channel}/p${ts.replace('.', '')}` : undefined
@@ -111,9 +131,15 @@ function Workspace({ data }: { data: SiteData }) {
     </aside>
     <main><div className="page-title"><div><h1>{view === 'feed' ? 'Emoji feed' : view === 'usage' ? 'Usage' : 'Emoji catalog'}</h1><p>{view === 'feed' ? 'Weekly additions and daily threads' : view === 'usage' ? 'Custom emoji reactions and inline use · grouped by message date' : `${data.catalog.length} custom emoji and aliases`}</p></div><button className={`filter-toggle ${filterOpen ? 'chosen' : ''}`} onClick={() => setFilterOpen(!filterOpen)}><ListFilter size={16} />Filters</button></div>
       <div className="toolbar"><label className="search"><Search size={17} /><input aria-label="Search emoji or contributors" placeholder="Search emoji or contributors" value={search} onChange={e => set('q', e.target.value)} />{search && <button className="icon" aria-label="Clear search" onClick={() => set('q', '')}><X size={15} /></button>}</label>
-        <select aria-label={view === 'usage' ? 'Reactor' : 'Contributor'} value={params.get(view === 'usage' ? 'users' : 'creator') ?? ''} onChange={e => set(view === 'usage' ? 'users' : 'creator', e.target.value)}><option value="">{view === 'usage' ? 'All reactors' : 'All contributors'}</option>{(view === 'usage' ? Object.entries(names) : byUser(data.catalog).map(([id, es]) => [id, label(id, es[0].user_display_name)])).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+        {view === 'usage'
+          ? <label className="bots-toggle"><input type="checkbox" checked={!u.bots} onChange={e => setValues({ bots: !e.target.checked })} />Hide bots</label>
+          : <select aria-label="Contributor" value={u.creator ?? ''} onChange={e => set('creator', e.target.value)}><option value="">All contributors</option>{byUser(data.catalog).map(([id, es]) => <option key={id} value={id}>{label(id, es[0].user_display_name)}</option>)}</select>}
       </div>
-      {filterOpen && <section className="filters"><label>From<input type="date" value={params.get('since') ?? ''} onChange={e => set('since', e.target.value)} /></label><label>Through<input type="date" value={params.get('until') ?? ''} onChange={e => set('until', e.target.value)} /></label>{view === 'usage' && [['channels', 'Include channels'], ['excludeChannels', 'Exclude channels'], ['users', 'Include reactors'], ['excludeUsers', 'Exclude reactors'], ['authors', 'Include target authors'], ['excludeAuthors', 'Exclude target authors']].map(([key, title]) => <label key={key}>{title}<input value={params.get(key) ?? ''} placeholder="IDs, comma-separated" onChange={e => set(key, e.target.value)} /></label>)}</section>}
+      {filterOpen && <section className="filters"><label>From<input type="date" value={u.since ?? ''} onChange={e => set('since', e.target.value)} /></label><label>Through<input type="date" value={u.until ?? ''} onChange={e => set('until', e.target.value)} /></label></section>}
+      {view === 'usage' && !!chips.length && <div className="chips">{chips.map(c => <span className={`chip ${c.state}`} key={`${c.d}:${c.id}`}>
+        {FILTER_KEYS[c.d]}: {c.state === 'out' ? 'not ' : ''}{chipLabel(c.d, c.id)}
+        <button className="icon small" aria-label="Remove filter" onClick={() => toggle(c.d, c.id, c.state as 'in' | 'out')}><X size={12} /></button></span>)}
+        <button className="clear-chips" onClick={() => setValues(Object.fromEntries(DIMS.map(d => [d, new Map()])))}>Clear</button></div>}
       {view === 'feed' && <div className="feed">{data.weeks.map(week => {
         const rows = week.emoji.filter(matches)
         if (!rows.length) return null
@@ -124,7 +150,11 @@ function Workspace({ data }: { data: SiteData }) {
       {view === 'catalog' && <div className="catalog">{data.catalog.filter(matches).map(e => <button className="catalog-item" key={e.name} onClick={() => set('emoji', e.name)}><Emoji name={e.name} size="large" /><code>:{e.name}:</code><span>{label(e.user_id, e.user_display_name)}</span>{!!e.is_alias && <small>alias</small>}</button>)}</div>}
       {view === 'usage' && (report ? <><div className="usage-summary"><strong>{report.leaderboard.reduce((n, r) => n + r.reactions, 0)}</strong><span>{report.metric}</span><strong>{report.leaderboard.reduce((n, r) => n + r.inline, 0)}</strong><span>inline uses</span><span>{report.unattributedReactions} reactions without actor attribution</span></div>
         <div className="chart" aria-label="Reactions and inline uses by message date">{report.byMessageDate.map(d => { const max = Math.max(1, ...report.byMessageDate.map(x => x.reactions + x.inline)); return <div key={d.date}><span>{d.reactions + d.inline}</span><i className="inline-bar" style={{ height: `${d.inline / max * 100}px` }} /><i style={{ height: `${Math.max(2, d.reactions / max * 100)}px` }} /><small>{d.date.slice(5)}</small></div> })}</div>
-        <table><thead><tr><th>Emoji</th><th>Reactions</th><th>Inline</th><th>Messages</th><th>Known actors</th></tr></thead><tbody>{report.leaderboard.filter(r => !search || r.emoji.includes(search)).map(r => <tr key={`${r.emoji}:${r.asset}`}><td><button className="table-emoji" onClick={() => set('emoji', r.emoji)}><Emoji name={r.emoji} /><code>:{r.emoji}:</code></button></td><td>{r.reactions}</td><td>{r.inline}</td><td>{r.messages}</td><td>{r.knownActors}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Emoji</th><th>Reactions</th><th>Inline</th><th>Messages</th><th>Known actors</th><th /></tr></thead><tbody>{report.leaderboard.filter(r => !search || r.emoji.includes(search)).map(r => <tr key={`${r.emoji}:${r.asset}`}><td><button className="table-emoji" onClick={() => set('emoji', r.emoji)}><Emoji name={r.emoji} /><code>:{r.emoji}:</code></button></td><td>{r.reactions}</td><td>{r.inline}</td><td>{r.messages}</td><td>{r.knownActors}</td><td>{incex('em', r.emoji)}</td></tr>)}</tbody></table>
+        <div className="breakdowns">
+          <table><thead><tr><th>People</th><th>Reactions</th><th>Inline</th><th /></tr></thead><tbody>{report.people.filter(p => !search || personName(p.id).toLowerCase().includes(search.toLowerCase())).map(p => <tr key={p.id}><td><span className="name">{personName(p.id)}{usage?.users[p.id]?.bot && <span className="app-badge">BOT</span>}</span></td><td>{p.reactions}</td><td>{p.inline}</td><td>{incex('who', p.id)}</td></tr>)}</tbody></table>
+          <table><thead><tr><th>Channels</th><th>Reactions</th><th>Inline</th><th /></tr></thead><tbody>{report.channels.map(c => <tr key={c.id}><td><span className="name">#{channelName(c.id)}{usage?.channels.find(x => x.id === c.id)?.shared && <span className="app-badge">SHARED</span>}</span></td><td>{c.reactions}</td><td>{c.inline}</td><td>{incex('ch', c.id)}</td></tr>)}</tbody></table>
+        </div>
         <p className="coverage">{report.actorCoverage} {usage && collectionSummary(usage)}</p></>
         : <div className="empty"><BarChart3 size={32} /><h2>{usageQuery.isError ? 'Usage unavailable' : 'Loading usage…'}</h2></div>)}
     </main>

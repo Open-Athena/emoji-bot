@@ -13,6 +13,7 @@ export interface SiteData {
 
 export interface UsageData {
   report: UsageReport
+  users: Record<string, { name: string, bot: boolean }>
   channels: { id: string, name: string, shared: boolean, messages: number, coverage: { oldest: string, latest: string }[] }[]
   collection: { lastRun: { at: string, stopped: string } | null, pendingThreads: number,
     jobs: { id: number, channels: string[] | 'all', oldest: string, latest: string, rescan: boolean, remainingGaps: number, done: boolean }[] }

@@ -16,6 +16,7 @@ function fakeSlack(channels: FakeChannel[], pageSize = 2) {
     calls.push({ method, params })
     if (rateLimit) throw new RateLimited(90)
     if (method === 'conversations.list') return { ok: true, channels: channels.map(({ messages: _, ...c }) => c) }
+    if (method === 'users.list') return { ok: true, members: [{ id: 'U1', name: 'one', real_name: 'One', profile: { display_name: 'uno' } }, { id: 'UBOT', name: 'robo', is_bot: true }] }
     const ch = channels.find(c => c.id === params.channel)!
     if (method === 'conversations.history') {
       const top = ch.messages.filter(m => !m.thread_ts || m.thread_ts === m.ts)
@@ -65,7 +66,9 @@ test('an all-channel job fills history once, threads included, clamped to channe
   const { d1: db, rows } = d1()
   const fake = fakeSlack(workspace())
   await enqueue(db, { oldest: T0 - 1000, latest: now }, now)
-  assert.deepEqual(await collect(db, fake.slack, { now, budget: 100 }), { stopped: 'idle', calls: 6, pages: 4, threads: 1 })
+  assert.deepEqual(await collect(db, fake.slack, { now, budget: 100 }), { stopped: 'idle', calls: 7, pages: 4, threads: 1 })
+  assert.deepEqual(rows('SELECT id, name, real_name, display_name, is_bot FROM users ORDER BY id').map(r => ({ ...r })), [
+    { id: 'U1', name: 'one', real_name: 'One', display_name: 'uno', is_bot: 0 }, { id: 'UBOT', name: 'robo', real_name: null, display_name: null, is_bot: 1 }])
   assert.deepEqual(fake.history(), [
     ['CA', toTs(T0), toTs(now)], ['CB', toTs(T0 + 25), toTs(now)], ['CA', toTs(T0), ts(40)], ['CA', toTs(T0), ts(20)],
   ])
@@ -110,7 +113,7 @@ test('interrupted runs resume without refetching, and the result matches one uni
     stops.push(r.stopped)
     if (r.stopped === 'idle') break
   }
-  assert.deepEqual(stops, ['budget', 'budget', 'idle'])
+  assert.deepEqual(stops, ['budget', 'budget', 'budget', 'idle'])
   assert.deepEqual(fakeMany.history(), fakeOne.history())
   for (const table of ['messages', 'reactions', 'inline_emoji', 'coverage']) {
     const q = `SELECT * FROM ${table} ORDER BY 1, 2, 3`

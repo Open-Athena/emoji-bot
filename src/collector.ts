@@ -241,6 +241,25 @@ async function listChannels(run: Run) {
   ])
 }
 
+/** Hourly: workspace members, for display names and bot identification. Users missing from a full listing are kept (authors outlive accounts). */
+async function listUsers(run: Run) {
+  const last = Number(await getMeta(run.db, 'users_listed_at') ?? 0)
+  if (run.now - last < CHANNEL_LIST_EVERY) return
+  let cursor: string | undefined
+  do {
+    const res = await call(run, 'users.list', { limit: '200', ...(cursor ? { cursor } : {}) })
+    const rows = (res.members ?? []).map((u: any) => ({ id: u.id, name: u.name, real_name: u.real_name ?? u.profile?.real_name ?? null,
+      display_name: u.profile?.display_name || null, is_bot: u.is_bot || u.id === 'USLACKBOT' ? 1 : 0, deleted: u.deleted ? 1 : 0, team: u.team_id ?? null }))
+    if (rows.length) await run.db.prepare(`INSERT INTO users (id, name, real_name, display_name, is_bot, deleted, team, listed_at)
+      SELECT value ->> 'id', value ->> 'name', value ->> 'real_name', value ->> 'display_name', value ->> 'is_bot', value ->> 'deleted', value ->> 'team', ?2
+      FROM json_each(?1) WHERE true ON CONFLICT (id) DO UPDATE SET name = excluded.name, real_name = excluded.real_name,
+      display_name = excluded.display_name, is_bot = excluded.is_bot, deleted = excluded.deleted, team = excluded.team, listed_at = excluded.listed_at`)
+      .bind(JSON.stringify(rows), run.observedAt).run()
+    cursor = res.response_metadata?.next_cursor || undefined
+  } while (cursor)
+  await setMeta(run.db, 'users_listed_at', String(run.now)).run()
+}
+
 /**
  * Hourly: re-scan each tracked channel's trailing window (and any hole since its newest coverage) up to the round's
  * start. Channels already scanned since the round began are skipped; progress persists so small budgets still finish.
@@ -337,6 +356,7 @@ export async function collect(db: D1Database, slack: SlackCall, { now = Date.now
   let out: CollectResult
   try {
     await listChannels(run)
+    await listUsers(run)
     await refresh(run)
     await scanThreads(run)
     await runJobs(run)
