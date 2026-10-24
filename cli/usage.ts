@@ -7,10 +7,11 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   channel: { type: 'string', short: 'c', multiple: true },
   latest: { type: 'string', short: 'l' },
   oldest: { type: 'string', short: 'o' },
+  rescan: { type: 'boolean', short: 'r', default: false },
   json: { type: 'boolean', short: 'j', default: false },
 } })
 const action = positionals[0]
-const usage = 'usage: usage -w NAME enqueue [-c CHANNEL...] [-l LATEST] (-o OLDEST | -b DURATION) | status [-j] | run'
+const usage = 'usage: usage -w NAME enqueue [-c CHANNEL...] [-l LATEST] (-o OLDEST | -b DURATION) [-r] | status [-j] | run'
 if (!['enqueue', 'status', 'run'].includes(action)) throw new Error(usage)
 const workspace = loadWorkspace(values.workspace)
 
@@ -44,8 +45,8 @@ if (action === 'enqueue') {
   if (!!values.oldest === !!values.back) throw new Error('give exactly one of --oldest or --back')
   const oldest = values.oldest ? instant(values.oldest, now) : latest - duration(values.back!)
   const { id } = await worker('/usage/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ channels: values.channel, oldest, latest }) })
-  console.log(`job ${id}: ${values.channel?.join(', ') ?? 'all public channels'}, ${day(oldest)} → ${day(latest)}`)
+    body: JSON.stringify({ channels: values.channel, oldest, latest, rescan: values.rescan }) })
+  console.log(`job ${id}: ${values.rescan ? 'rescan ' : ''}${values.channel?.join(', ') ?? 'all public channels'}, ${day(oldest)} → ${day(latest)}`)
 } else if (action === 'run') {
   console.log(JSON.stringify(await worker('/usage/run', { method: 'POST' })))
 } else {
@@ -56,7 +57,7 @@ if (action === 'enqueue') {
   console.log(`threads pending: ${s.pendingThreads}`)
   for (const j of s.jobs) {
     const scope = j.channels === 'all' ? 'all' : j.channels.join(',')
-    console.log(`job ${j.id} [${scope}] ${day(j.oldest)} → ${day(j.latest)}: ${j.completed_at ? `done ${j.completed_at}` : `${j.remainingGaps} gaps remaining`}`)
+    console.log(`job ${j.id}${j.rescan ? ' (rescan)' : ''} [${scope}] ${day(j.oldest)} → ${day(j.latest)}: ${j.completed_at ? `done ${j.completed_at}` : `${j.remainingGaps} gaps remaining`}`)
   }
   const covered = s.channels.filter((c: any) => c.coverage.length)
   console.log(`channels: ${s.channels.length} public, ${covered.length} with coverage`)

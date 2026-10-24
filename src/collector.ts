@@ -276,33 +276,45 @@ async function scanThreads(run: Run) {
   for (const t of pending) await scanThread(run, t.channel, t.thread_ts)
 }
 
-interface JobRow { id: number, channels: string | null, oldest: string, latest: string }
+interface JobRow { id: number, channels: string | null, oldest: string, latest: string, rescan: number }
 
-/** Uncovered work for a job, per channel, clamped to each channel's creation time. */
+/**
+ * Remaining work for a job, per channel, clamped to each channel's creation time: the uncovered gaps, or for a rescan
+ * job everything below the oldest point it has re-read so far.
+ */
 async function jobGaps(db: D1Database, job: JobRow): Promise<{ channel: string, gap: Interval }[]> {
   const channels = (await db.prepare('SELECT id, created FROM channels').all<{ id: string, created: number }>()).results
   const wanted = job.channels ? new Set<string>(JSON.parse(job.channels)) : undefined
   const coverage = await coverageOf(db)
+  const progress = new Map((await db.prepare('SELECT channel, low FROM job_progress WHERE job_id = ?').bind(job.id)
+    .all<{ channel: string, low: string }>()).results.map(p => [p.channel, p.low]))
   const out: { channel: string, gap: Interval }[] = []
   for (const c of channels) {
     if (wanted && !wanted.has(c.id)) continue
     const created = toTs(c.created)
     const range = { oldest: job.oldest > created ? job.oldest : created, latest: job.latest }
     if (range.oldest >= range.latest) continue
-    for (const gap of gaps(range, coverage.get(c.id) ?? [])) out.push({ channel: c.id, gap })
+    if (job.rescan) {
+      const low = progress.get(c.id) ?? range.latest
+      if (low > range.oldest) out.push({ channel: c.id, gap: { oldest: range.oldest, latest: low } })
+    } else for (const gap of gaps(range, coverage.get(c.id) ?? [])) out.push({ channel: c.id, gap })
   }
   return out
 }
 
 /** Fill each job's gaps one page at a time, always taking the globally newest uncovered span next. */
 async function runJobs(run: Run) {
-  const jobs = (await run.db.prepare('SELECT id, channels, oldest, latest FROM jobs WHERE completed_at IS NULL ORDER BY id').all<JobRow>()).results
+  const jobs = (await run.db.prepare('SELECT id, channels, oldest, latest, rescan FROM jobs WHERE completed_at IS NULL ORDER BY id').all<JobRow>()).results
   for (const job of jobs) {
     for (;;) {
       const todo = await jobGaps(run.db, job)
       if (!todo.length) break
       const next = todo.reduce((a, b) => (b.gap.latest > a.gap.latest ? b : a))
-      await scanPage(run, next.channel, next.gap)
+      const low = await scanPage(run, next.channel, next.gap)
+      if (job.rescan) {
+        await run.db.prepare(`INSERT INTO job_progress (job_id, channel, low) VALUES (?, ?, ?)
+          ON CONFLICT (job_id, channel) DO UPDATE SET low = excluded.low`).bind(job.id, next.channel, low).run()
+      }
     }
     await run.db.prepare('UPDATE jobs SET completed_at = ? WHERE id = ?').bind(run.observedAt, job.id).run()
   }
@@ -343,12 +355,12 @@ export async function collect(db: D1Database, slack: SlackCall, { now = Date.now
   return out
 }
 
-export async function enqueue(db: D1Database, job: { channels?: string[], oldest: number, latest: number }, now = Date.now() / 1000) {
+export async function enqueue(db: D1Database, job: { channels?: string[], oldest: number, latest: number, rescan?: boolean }, now = Date.now() / 1000) {
   if (!(job.oldest < job.latest) || job.latest > now + 60) throw new Error('job needs oldest < latest <= now')
   for (const c of job.channels ?? []) if (!/^C[A-Z0-9]+$/.test(c)) throw new Error(`invalid public channel ID: ${c}`)
-  const row = await db.prepare('INSERT INTO jobs (channels, oldest, latest, created_at) VALUES (?, ?, ?, ?) RETURNING id')
+  const row = await db.prepare('INSERT INTO jobs (channels, oldest, latest, created_at, rescan) VALUES (?, ?, ?, ?, ?) RETURNING id')
     .bind(job.channels?.length ? JSON.stringify([...new Set(job.channels)].sort()) : null, toTs(job.oldest), toTs(Math.min(job.latest, now)),
-      new Date(now * 1000).toISOString()).first<{ id: number }>()
+      new Date(now * 1000).toISOString(), job.rescan ? 1 : 0).first<{ id: number }>()
   return row!.id
 }
 

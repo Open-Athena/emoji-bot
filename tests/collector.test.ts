@@ -8,7 +8,7 @@ import { toTs } from '../src/intervals'
 /** Minimal D1 over node:sqlite, with the real migration. */
 function d1() {
   const db = new DatabaseSync(':memory:')
-  db.exec(readFileSync(new URL('../migrations/usage/0001_init.sql', import.meta.url), 'utf8'))
+  for (const file of ['0001_init.sql', '0002_rescan.sql']) db.exec(readFileSync(new URL(`../migrations/usage/${file}`, import.meta.url), 'utf8'))
   class Stmt {
     constructor(readonly sql: string, readonly params: any[] = []) {}
     bind(...params: any[]) { return new Stmt(this.sql, params) }
@@ -176,6 +176,28 @@ test('hourly refresh picks up new messages, reaction changes, deleted messages a
   await collect(db, fake.slack, { now: later + 3600, budget: 100 })
   assert.deepEqual(rows("SELECT ts FROM messages WHERE channel = 'CA' AND thread_ts = ? AND ts != thread_ts ORDER BY ts", ts(30)).map(r => r.ts), [ts(32), ts(33)])
   assert.deepEqual(rows('SELECT channel, oldest, latest FROM coverage').map(r => ({ ...r })), [{ channel: 'CA', oldest: toTs(T0), latest: toTs(later + 3600) }])
+})
+
+test('a rescan job re-reads covered history, resumably, and picks up changes there', async () => {
+  const { d1: db, rows } = d1()
+  const channels = workspace()
+  const fake = fakeSlack(channels)
+  await enqueue(db, { channels: ['CA'], oldest: T0, latest: now }, now)
+  await collect(db, fake.slack, { now, budget: 100 })
+  const before = fake.history().length
+  channels[0].messages.find(m => m.ts === ts(10))!.reactions = []
+  await enqueue(db, { channels: ['CA'], oldest: T0, latest: now, rescan: true }, now)
+  const stops = []
+  for (let i = 0; i < 10; i++) {
+    const r = await collect(db, fake.slack, { now: now + 1, budget: 1 })
+    stops.push(r.stopped)
+    if (r.stopped === 'idle') break
+  }
+  assert.deepEqual(stops, ['budget', 'budget', 'idle'])
+  assert.deepEqual(fake.history().slice(before), [['CA', toTs(T0), toTs(now)], ['CA', toTs(T0), ts(40)], ['CA', toTs(T0), ts(20)]])
+  assert.deepEqual(rows("SELECT ts FROM reactions WHERE channel = 'CA' ORDER BY ts").map(r => r.ts), [ts(32)])
+  assert.deepEqual((await status(db)).jobs.map(j => ({ id: j.id, rescan: j.rescan, remainingGaps: j.remainingGaps, done: !!j.completed_at })),
+    [{ id: 1, rescan: 0, remainingGaps: 0, done: true }, { id: 2, rescan: 1, remainingGaps: 0, done: true }])
 })
 
 test('a channel that leaves the public listing is purged', async () => {

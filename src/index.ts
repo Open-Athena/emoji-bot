@@ -43,8 +43,8 @@ export default {
         if (url.pathname === '/usage/status') return Response.json(await status(env.USAGE))
         if (req.method !== 'POST') return new Response('method not allowed', { status: 405 })
         if (url.pathname === '/usage/run') return Response.json(await collect(env.USAGE, userSlack(env.SLACK_USER_TOKEN)))
-        const job = await req.json() as { channels?: string[], oldest: number, latest?: number }
-        return Response.json({ id: await enqueue(env.USAGE, { channels: job.channels, oldest: job.oldest, latest: job.latest ?? now }, now) })
+        const job = await req.json() as { channels?: string[], oldest: number, latest?: number, rescan?: boolean }
+        return Response.json({ id: await enqueue(env.USAGE, { channels: job.channels, oldest: job.oldest, latest: job.latest ?? now, rescan: job.rescan }, now) })
       }
       default: return new Response('not found\n', { status: 404 })
     }
