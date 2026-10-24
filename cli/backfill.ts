@@ -27,7 +27,8 @@ function windows(snapshot: Snapshot) {
   const result: { key: string, emoji: AdminEmoji[] }[] = []
   for (let begin = snapshot.start; begin < snapshot.until; begin += WEEK) {
     const emoji = snapshot.emoji.filter(e => e.created >= begin && e.created < Math.min(begin + WEEK, snapshot.until))
-    if (begin + WEEK <= snapshot.until || emoji.length) result.push({ key: isoDate(begin), emoji })
+    // Like the live Worker, which only opens a week's thread when an emoji arrives.
+    if (emoji.length) result.push({ key: isoDate(begin), emoji })
   }
   return result
 }
