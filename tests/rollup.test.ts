@@ -230,3 +230,31 @@ test('bootstrap replaces only a pristine from-now state ending where the backfil
     'already bootstrapped: since 99 != 100',
   ])
 })
+
+test('person-day replies post per contributor under their name and avatar emoji; days already posted stay single replies', async () => {
+  const h = harness(empty())
+  const posts: unknown[][] = []
+  const slack: DigestSlack = { ...h.slack, post: async (body, thread, username, icon) => { posts.push([body, thread, username, icon]); return `ts-${posts.length + 1}` } }
+  const presentation = { threadReplies: 'person-day' as const, avatarEmoji: { 'U-Alice': 'alice' }, contributorNames: { 'U-Alice': 'Al' } }
+  const legacy = emoji('legacy', '2026-10-09T10:00:00Z')
+  await syncDigest([legacy], h.store, h.slack)
+  const opTs = h.state().weeks['2026-10-09'].op!.ts
+  assert.deepEqual(Object.keys(h.state().weeks['2026-10-09'].days), ['2026-10-09'])
+
+  const late = emoji('late', '2026-10-09T11:00:00Z', 'Bob')
+  const a = emoji('a', '2026-10-10T10:00:00Z')
+  const b = emoji('b', '2026-10-10T11:00:00Z', 'Bob')
+  const c = emoji('c', '2026-10-10T12:00:00Z')
+  await syncDigest([legacy, late, a, b, c], h.store, slack, { presentation })
+  assert.deepEqual(posts, [
+    [':a: :c:', opTs, 'Al · Oct 10', ':alice:'],
+    [':b:', opTs, 'Bob · Oct 10', undefined],
+  ])
+  assert.deepEqual(Object.keys(h.state().weeks['2026-10-09'].days).sort(), ['2026-10-09', '2026-10-10/U-Alice', '2026-10-10/U-Bob'])
+  assert.equal(h.state().weeks['2026-10-09'].days['2026-10-09'].text, rollupBody([legacy, late], presentation))
+
+  const d = emoji('d', '2026-10-10T13:00:00Z', 'Bob')
+  await syncDigest([legacy, late, a, b, c, d], h.store, slack, { presentation })
+  assert.equal(posts.length, 2)
+  assert.deepEqual(h.state().weeks['2026-10-09'].days['2026-10-10/U-Bob'], { ts: 'ts-3', text: ':b: :d:' })
+})

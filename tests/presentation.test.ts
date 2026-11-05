@@ -17,6 +17,8 @@ test('invalid avatar shortcodes cannot inject mentions or arbitrary message cont
   assert.throws(() => parsePresentation({ avatarEmoji: { UALICE: '<@USER>' } }), { message: 'invalid presentation.avatarEmoji entry: UALICE' })
   assert.throws(() => parsePresentation({ contributorNames: [] }), { message: 'invalid presentation.contributorNames' })
   assert.deepEqual(parsePresentation(), {})
+  assert.deepEqual(parsePresentation({ threadReplies: 'person-day' }), { threadReplies: 'person-day' })
+  assert.throws(() => parsePresentation({ threadReplies: 'person-week' }), { message: 'invalid presentation.threadReplies' })
 })
 
 test('week boundaries are configurable and preserve the original Friday convention', () => {

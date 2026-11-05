@@ -51,9 +51,10 @@ export async function dataset(env: SiteEnv): Promise<SiteData> {
   if (!state) throw new Error('feed not initialized')
   const weeks = Object.entries(state.weeks).sort(([a], [b]) => b.localeCompare(a)).map(([date, week]) => ({
     date, ts: week.op?.ts, emoji: week.emoji,
-    days: Object.entries(week.days).sort(([a], [b]) => b.localeCompare(a)).map(([date, day]) => ({
-      date, ts: day.ts, emoji: week.emoji.filter(e => new Date(e.created * 1000).toISOString().slice(0, 10) === date),
-    })),
+    days: Object.entries(week.days).sort(([a], [b]) => b.localeCompare(a)).map(([key, day]) => {
+      const [date, user] = key.split('/')
+      return { date, ts: day.ts, emoji: week.emoji.filter(e => new Date(e.created * 1000).toISOString().slice(0, 10) === date && (!user || e.user_id === user)) }
+    }),
   }))
   const { catalog, latest } = await latestCatalog(env)
   return { teamDomain: env.TEAM_DOMAIN, channel: state.channel, presentation: JSON.parse(env.PRESENTATION ?? '{}'),

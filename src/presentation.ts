@@ -1,7 +1,11 @@
+export type ThreadReplies = 'day' | 'person-day'
+
 export interface Presentation {
   avatarEmoji?: Record<string, string>
   avatarAliases?: Record<string, string>
   contributorNames?: Record<string, string>
+  /** Thread replies: one per day (default), or one per contributor per day, posted under that contributor's name and avatar emoji. */
+  threadReplies?: ThreadReplies
 }
 
 export function parsePresentation(value: unknown = {}): Presentation {
@@ -18,6 +22,11 @@ export function parsePresentation(value: unknown = {}): Presentation {
       }
     }
     result[key] = Object.fromEntries(entries) as Record<string, string>
+  }
+  const replies = (value as Record<string, unknown>).threadReplies
+  if (replies !== undefined) {
+    if (replies !== 'day' && replies !== 'person-day') throw new Error('invalid presentation.threadReplies')
+    result.threadReplies = replies
   }
   return result
 }

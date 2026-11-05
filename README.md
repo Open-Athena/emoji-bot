@@ -56,7 +56,7 @@ pnpm typecheck
 pnpm test
 ```
 
-Headshot conflicts owned by others are never removed. Review names and avatar consent before uploading. Workspace presentation mappings control verified avatar bullets, labels, and short aliases.
+Headshot conflicts owned by others are never removed. Review names and avatar consent before uploading. Workspace presentation mappings control verified avatar bullets, labels, and short aliases. `presentation.threadReplies: "person-day"` posts one thread reply per contributor per day, under their name and avatar emoji, instead of one reply per day. Slack fixes a message's sender at post time, so days already posted keep their single reply.
 
 Backfill and thread workshopping use [thrds]. Generate a dated snapshot with `pnpm backfill -w my-team -s YYYY-MM-DD -o tmp/backfill.md`, stage privately, review and publish, then bootstrap from the recorded message IDs. Keep snapshots, thread clones, and Gist mirrors private. Do not republish stale drafts over Worker-maintained messages.
 

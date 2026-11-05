@@ -50,6 +50,7 @@ export async function postMessage(
   text: string,
   threadTs?: string,
   username?: string,
+  iconEmoji?: string,
 ): Promise<string> {
   const json = await botApi(token, 'chat.postMessage', {
     channel,
@@ -59,6 +60,7 @@ export async function postMessage(
     parse: 'none',
     link_names: false,
     ...(username ? { username } : {}),
+    ...(iconEmoji ? { icon_emoji: iconEmoji } : {}),
     ...(threadTs ? { thread_ts: threadTs } : {}),
   })
   return json.ts

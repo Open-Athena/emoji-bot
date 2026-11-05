@@ -1,6 +1,6 @@
-import { pinnedLeaderboardPost, roster } from './formats'
+import { byUser, names, pinnedLeaderboardPost, roster } from './formats'
 import { AdminEmoji } from './types'
-import { weekDay, type Presentation } from './presentation'
+import { mapped, weekDay, type Presentation } from './presentation'
 
 export const DAY = 86400
 export const WEEK = 7 * DAY
@@ -19,6 +19,24 @@ export function rollupBody(emoji: AdminEmoji[], presentation: Presentation = {})
   const aliases = sorted.filter(e => e.is_alias).length
   const suffix = aliases ? ` (${aliases} ${aliases === 1 ? 'alias' : 'aliases'})` : ''
   return `*${sorted.length} emoji added*${suffix}` + (sorted.length ? `\n\n${roster(sorted, false, presentation)}` : '')
+}
+
+const dayLabel = (day: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
+
+interface Reply { key: string, text: string, username: string, iconEmoji?: string }
+
+/**
+ * A day's thread replies. Slack fixes a message's sender at post time, so a day already posted as one reply stays one
+ * reply; `person-day` applies only to days not yet posted, keyed `<day>/<user id>`.
+ */
+function dayReplies(emoji: AdminEmoji[], day: string, posted: boolean, presentation: Presentation): Reply[] {
+  if (posted || presentation.threadReplies !== 'person-day') return [{ key: day, text: rollupBody(emoji, presentation), username: day }]
+  const sorted = [...emoji].sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
+  return byUser(sorted).map(([id, list]) => {
+    const avatar = mapped(presentation.avatarEmoji, id)
+    return { key: `${day}/${id}`, text: names(list, presentation), username: `${mapped(presentation.contributorNames, id) ?? list[0].user_display_name} · ${dayLabel(day)}`,
+      ...(avatar ? { iconEmoji: `:${avatar}:` } : {}) }
+  })
 }
 
 export interface MessageRecord { ts: string, text: string }
@@ -41,7 +59,7 @@ export interface DigestStore {
   put(state: DigestState): Promise<void>
 }
 export interface DigestSlack {
-  post(text: string, threadTs: string | undefined, username: string): Promise<string>
+  post(text: string, threadTs: string | undefined, username: string, iconEmoji?: string): Promise<string>
   edit(ts: string, text: string): Promise<void>
 }
 
@@ -110,19 +128,21 @@ export async function syncDigest(
     }
     const days = [...new Set(week.emoji.filter(e => e.created >= state.since).map(e => isoDate(e.created)))].sort()
     for (const day of days) {
-      const text = rollupBody(week.emoji.filter(e => isoDate(e.created) === day && e.created >= state.since), presentation)
-      const have = week.days[day]
-      if (!have) {
-        state.pending = { week: key, day, text }
-        await store.put(state)
-        const ts = await slack.post(text, week.op.ts, day)
-        week.days[day] = { ts, text }
-        delete state.pending
-        await store.put(state)
-      } else if (have.text !== text) {
-        await slack.edit(have.ts, text)
-        have.text = text
-        await store.put(state)
+      const emoji = week.emoji.filter(e => isoDate(e.created) === day && e.created >= state.since)
+      for (const reply of dayReplies(emoji, day, !!week.days[day], presentation)) {
+        const have = week.days[reply.key]
+        if (!have) {
+          state.pending = { week: key, day: reply.key, text: reply.text }
+          await store.put(state)
+          const ts = await slack.post(reply.text, week.op.ts, reply.username, reply.iconEmoji)
+          week.days[reply.key] = { ts, text: reply.text }
+          delete state.pending
+          await store.put(state)
+        } else if (have.text !== reply.text) {
+          await slack.edit(have.ts, reply.text)
+          have.text = reply.text
+          await store.put(state)
+        }
       }
     }
   }

@@ -41,7 +41,7 @@ export class DigestCoordinator extends DurableObject<Env> {
         get: () => this.ctx.storage.get<DigestState>('digest'),
         put: state => this.ctx.storage.put('digest', state),
       }, {
-        post: (text, threadTs, username) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username),
+        post: (text, threadTs, username, iconEmoji) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username, iconEmoji),
         edit: (ts, text) => updateMessage(this.env.SLACK_BOT_TOKEN, channel, ts, text),
       }, { presentation, weekStartsOn: weekDay(Number(this.env.WEEK_STARTS_ON ?? 5)),
         leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined })
