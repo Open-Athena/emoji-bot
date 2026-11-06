@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { createGate } from '@open-athena/auth'
+import { createGate, verifySession } from '@open-athena/auth'
 import { memoryGrantStore } from '@open-athena/auth/testing'
 import { handleRequest, type SiteEnv } from '../site/worker/index'
 import { collect, enqueue } from '../src/collector'
@@ -136,4 +136,18 @@ test('authorized usage reports come from collected rows, filtered per request', 
     { channel: 'CA', ts: ts(90000), reactions: 0, inline: 1 }, { channel: 'CA', ts: ts(10), reactions: 2, inline: 0 }]])
   assert.deepEqual(await get('/api/usage?since=yesterday'), [400, { error: 'invalid since' }])
   assert.deepEqual(await get('/api/users'), [200, [{ id: 'U1', name: 'One', handle: 'one', bot: false }, { id: 'UB', name: 'Robo', handle: 'robo', bot: true }]])
+})
+
+test('Google sign-in never carries a `next` that a browser would read as another origin', async () => {
+  const h = harness()
+  const env = { ...h.env, GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'secret', AUTH_ORIGINS: '["https://example.org"]' } as SiteEnv
+  const nextFor = async (next: string) => {
+    const response = await handleRequest(new Request(`https://example.org/api/auth/google?${new URLSearchParams({ next })}`), env, h.gate)
+    assert.equal(response.status, 302)
+    const state = new URL(response.headers.get('Location')!).searchParams.get('state')!
+    const sub = await verifySession(state, 'synthetic-test-secret', Date.now())
+    return sub!.split(':').slice(2).join(':')
+  }
+  const cases = ['/\\evil.test', '/\t/evil.test', '//evil.test', '/x/..//evil.test', 'https://evil.test/', '/usage?by=a#b']
+  assert.deepEqual(await Promise.all(cases.map(nextFor)), ['/', '/', '/', '/', '/', '/usage?by=a#b'])
 })

@@ -12,8 +12,8 @@ importers:
         specifier: ^0.27.20
         version: 0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@open-athena/auth':
-        specifier: github:Open-Athena/auth#0e81feafae4fd54676ec1bc2ea1459e96dd6d887
-        version: https://codeload.github.com/Open-Athena/auth/tar.gz/0e81feafae4fd54676ec1bc2ea1459e96dd6d887(@cloudflare/workers-types@4.20260702.1)(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react@19.3.1)
+        specifier: github:Open-Athena/auth#be3cdf2a6839a1854036dcfc6afd71ab71aba596
+        version: https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596(@cloudflare/workers-types@4.20260702.1)(@floating-ui/react@0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query':
         specifier: ^5.104.5
         version: 5.104.5(@types/react@19.3.0)(react@19.3.1)
@@ -455,19 +455,28 @@ packages:
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
 
-  '@open-athena/auth@https://codeload.github.com/Open-Athena/auth/tar.gz/0e81feafae4fd54676ec1bc2ea1459e96dd6d887':
-    resolution: {tarball: https://codeload.github.com/Open-Athena/auth/tar.gz/0e81feafae4fd54676ec1bc2ea1459e96dd6d887}
-    version: 0.1.0-dist.b3eb445
+  '@open-athena/auth@https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596':
+    resolution: {tarball: https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596}
+    version: 0.1.0-dist.cbd3bc2
     peerDependencies:
       '@cloudflare/workers-types': '*'
+      '@floating-ui/react': ^0.27.20
       '@tanstack/react-query': ^5.0.0
       react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
+      vue: ^3.5.0
     peerDependenciesMeta:
       '@cloudflare/workers-types':
+        optional: true
+      '@floating-ui/react':
         optional: true
       '@tanstack/react-query':
         optional: true
       react:
+        optional: true
+      react-dom:
+        optional: true
+      vue:
         optional: true
 
   '@oxc-project/types@0.155.0':
@@ -1281,11 +1290,13 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@open-athena/auth@https://codeload.github.com/Open-Athena/auth/tar.gz/0e81feafae4fd54676ec1bc2ea1459e96dd6d887(@cloudflare/workers-types@4.20260702.1)(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react@19.3.1)':
+  '@open-athena/auth@https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596(@cloudflare/workers-types@4.20260702.1)(@floating-ui/react@0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     optionalDependencies:
       '@cloudflare/workers-types': 4.20260702.1
+      '@floating-ui/react': 0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query': 5.104.5(@types/react@19.3.0)(react@19.3.1)
       react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@oxc-project/types@0.155.0': {}
 
