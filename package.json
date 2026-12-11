@@ -51,6 +51,8 @@
   "dependencies": {
     "@floating-ui/react": "^0.27.20",
     "@open-athena/auth": "github:Open-Athena/auth#be3cdf2a6839a1854036dcfc6afd71ab71aba596",
+    "@open-athena/thrds": "github:Open-Athena/thrds#568f4c59d5b0121802ad02f7721dc73b4b77d5bf",
+    "@resvg/resvg-wasm": "2.6.2",
     "@tanstack/react-query": "^5.104.5",
     "lucide-react": "^1.61.0",
     "react": "^19.3.1",

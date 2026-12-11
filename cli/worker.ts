@@ -57,13 +57,13 @@ if (action === 'repost') {
   let preview = refileWeeks(state, weeks, workspace)
   const { session } = await loadCreds(workspace.name)
   await syncDigest(await adminList(session), { get: async () => preview, put: async next => { preview = next } }, {
-    post: async (text, threadTs, username, iconEmoji) => {
-      console.log(`${threadTs ? '  reply' : 'post'} as "${username}"${iconEmoji ? ` ${iconEmoji}` : ''}: ${JSON.stringify(text)}`)
+    post: async (text, threadTs, username, icon) => {
+      console.log(`${threadTs ? '  reply' : 'post'} as "${username}"${icon ? ` [${icon.url ?? icon.emoji}]` : ''}: ${JSON.stringify(text)}`)
       return 'preview'
     },
     edit: async (ts, text) => console.log(`edit ${ts}: ${JSON.stringify(text)}`),
     remove: async ts => console.log(`delete ${ts}`),
-  }, { ...workspace })
+  }, { ...workspace, avatarUrl: async id => `badged photo of ${id}` })
   if (values['dry-run']) process.exit(0)
   mkdirSync('tmp', { recursive: true })
   const backup = `tmp/${workspace.name}-digest-${new Date().toISOString().replace(/[:.]/g, '-')}.json`

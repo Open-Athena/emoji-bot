@@ -57,7 +57,7 @@ pnpm typecheck
 pnpm test
 ```
 
-Headshot conflicts owned by others are never removed. Review names and avatar consent before uploading. Workspace presentation mappings control verified avatar bullets, labels, and short aliases. `presentation.threadReplies: "person-day"` posts one thread reply per contributor per day, under their name and avatar emoji, instead of one reply per day. Slack fixes a message's sender at post time, so days already posted keep their single reply.
+Headshot conflicts owned by others are never removed. Review names and avatar consent before uploading. Workspace presentation mappings control verified avatar bullets, labels, and short aliases. `presentation.threadReplies: "person-day"` posts one thread reply per contributor per day, under their name and Slack photo with a robot badge folded into the corner ([thrds-ts] `avatar`), instead of one reply per day. The Worker renders each badged photo once and serves it publicly, for Slack to fetch, at an unguessable `/avatars/<sha256>.png`; if that fails, the contributor's `avatarEmoji` is used. Slack fixes a message's sender at post time, so days already posted keep their single reply.
 
 `weekStartsOn` (0 Sunday … 6 Saturday; default 5) and `timeZone` (IANA name; default UTC) set when a week and its daily replies roll over. Changing them affects new weeks only: posted weeks keep their label and day split. `worker repost WEEK...` refiles posted weeks (named by start date, as in `status`) under the current settings by **deleting** their threads and posting new ones, which loses reactions and human replies; `-n` previews the exact Slack writes. If interrupted, the next run resumes it.
 
@@ -96,6 +96,7 @@ The remaining [usage analytics design][usage] and a [credential-free transcript 
 [config]: examples/workspace.json
 [secrets]: .dev.vars.example
 [thrds]: https://github.com/runsascoded/thrds
+[thrds-ts]: https://github.com/Open-Athena/thrds
 [usage]: specs/emoji-usage.md
 [renderer]: specs/slack-transcript-renderer.md
 [site]: site/README.md

@@ -311,7 +311,7 @@ test('bootstrap replaces only a pristine from-now state ending where the backfil
   ])
 })
 
-test('person-day replies post per contributor under their name and avatar emoji; days already posted stay single replies', async () => {
+test('person-day replies post per contributor under their name and avatar; days already posted stay single replies', async () => {
   const h = harness(empty())
   const posts: unknown[][] = []
   const slack: DigestSlack = { ...h.slack, post: async (body, thread, username, icon) => { posts.push([body, thread, username, icon]); return `ts-${posts.length + 1}` } }
@@ -327,7 +327,7 @@ test('person-day replies post per contributor under their name and avatar emoji;
   const c = emoji('c', '2026-10-10T12:00:00Z')
   await syncDigest([legacy, late, a, b, c], h.store, slack, { presentation })
   assert.deepEqual(posts, [
-    [':a: :c:', opTs, 'Al · Oct 10', ':alice:'],
+    [':a: :c:', opTs, 'Al · Oct 10', { emoji: ':alice:' }],
     [':b:', opTs, 'Bob · Oct 10', undefined],
   ])
   assert.deepEqual(Object.keys(h.state().weeks['2026-10-09'].days).sort(), ['2026-10-09', '2026-10-10/U-Alice', '2026-10-10/U-Bob'])
@@ -337,4 +337,16 @@ test('person-day replies post per contributor under their name and avatar emoji;
   await syncDigest([legacy, late, a, b, c, d], h.store, slack, { presentation })
   assert.equal(posts.length, 2)
   assert.deepEqual(h.state().weeks['2026-10-09'].days['2026-10-10/U-Bob'], { ts: 'ts-3', text: ':b: :d:' })
+
+  // A badged photo wins over the avatar emoji, and is only made for a new post.
+  posts.length = 0
+  const asked: string[] = []
+  const avatarUrl = async (id: string) => { asked.push(id); return id === 'U-Alice' ? 'https://bot.example/avatars/a.png' : null }
+  const all = [legacy, late, a, b, c, d, emoji('e', '2026-10-11T10:00:00Z'), emoji('f', '2026-10-11T11:00:00Z', 'Bob')]
+  await syncDigest(all, h.store, slack, { presentation, avatarUrl })
+  assert.deepEqual(posts, [
+    [':e:', opTs, 'Al · Oct 11', { url: 'https://bot.example/avatars/a.png' }],
+    [':f:', opTs, 'Bob · Oct 11', undefined],
+  ])
+  assert.deepEqual(asked, ['U-Alice', 'U-Bob'])
 })

@@ -17,6 +17,8 @@ export interface Env {
   WEEK_STARTS_ON?: string
   /** IANA zone for week and day boundaries; default UTC. */
   TIME_ZONE?: string
+  /** This Worker's public origin, which Slack fetches badged avatars from; absent falls back to avatar emoji. */
+  PUBLIC_ORIGIN?: string
   EMOJI_CHANNEL: string
   LEADERBOARD_CHANNEL?: string
   LEADERBOARD_TS?: string

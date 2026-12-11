@@ -43,6 +43,9 @@ export async function botApi(
   return json
 }
 
+/** A post's avatar; Slack takes one, so `url` wins. */
+export interface Icon { url?: string, emoji?: string }
+
 /** Returns the message ts, for threading replies under it. */
 export async function postMessage(
   token: string,
@@ -50,7 +53,7 @@ export async function postMessage(
   text: string,
   threadTs?: string,
   username?: string,
-  iconEmoji?: string,
+  icon: Icon = {},
 ): Promise<string> {
   const json = await botApi(token, 'chat.postMessage', {
     channel,
@@ -60,7 +63,7 @@ export async function postMessage(
     parse: 'none',
     link_names: false,
     ...(username ? { username } : {}),
-    ...(iconEmoji ? { icon_emoji: iconEmoji } : {}),
+    ...(icon.url ? { icon_url: icon.url } : icon.emoji ? { icon_emoji: icon.emoji } : {}),
     ...(threadTs ? { thread_ts: threadTs } : {}),
   })
   return json.ts
@@ -83,6 +86,14 @@ export async function deleteMessage(token: string, channel: string, ts: string):
 export async function emojiList(token: string): Promise<Record<string, string>> {
   const json = await botApi(token, 'emoji.list')
   return json.emoji
+}
+
+/** A user's profile photo URL. `users.info` takes a query, not JSON. */
+export async function userPhoto(token: string, id: string): Promise<string | null> {
+  const res = await fetch(`https://slack.com/api/users.info?${new URLSearchParams({ user: id })}`, { headers: { Authorization: `Bearer ${token}` } })
+  const json = await res.json() as { ok: boolean, error?: string, user?: SlackUser }
+  if (!json.ok || !json.user) throw new Error(`users.info: ${json.error}`)
+  return json.user.profile.image_512 ?? json.user.profile.image_192 ?? null
 }
 
 export async function listUsers(token: string): Promise<SlackUser[]> {

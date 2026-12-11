@@ -24,3 +24,24 @@ test('threaded posts and edits disable automatic mentions and preserve sender/th
     fetchMock.mock.restore()
   }
 })
+
+test('a badge URL wins over an avatar emoji, since Slack takes one icon', async () => {
+  const icons: unknown[] = []
+  const fetchMock = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const { icon_url, icon_emoji } = JSON.parse(String(init.body))
+    icons.push({ icon_url, icon_emoji })
+    return Response.json({ ok: true, ts: '1.1' })
+  })
+  try {
+    await postMessage('t', 'C', 'x', 'root', 'Al', { url: 'https://bot.example/a.png', emoji: ':al:' })
+    await postMessage('t', 'C', 'x', 'root', 'Al', { emoji: ':al:' })
+    await postMessage('t', 'C', 'x', 'root', 'Al')
+    assert.deepEqual(icons, [
+      { icon_url: 'https://bot.example/a.png', icon_emoji: undefined },
+      { icon_url: undefined, icon_emoji: ':al:' },
+      { icon_url: undefined, icon_emoji: undefined },
+    ])
+  } finally {
+    fetchMock.mock.restore()
+  }
+})

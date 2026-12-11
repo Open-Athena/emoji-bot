@@ -14,6 +14,12 @@ importers:
       '@open-athena/auth':
         specifier: github:Open-Athena/auth#be3cdf2a6839a1854036dcfc6afd71ab71aba596
         version: https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596(@cloudflare/workers-types@4.20260702.1)(@floating-ui/react@0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@open-athena/thrds':
+        specifier: github:Open-Athena/thrds#568f4c59d5b0121802ad02f7721dc73b4b77d5bf
+        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf(react@19.3.1)
+      '@resvg/resvg-wasm':
+        specifier: 2.6.2
+        version: 2.6.2
       '@tanstack/react-query':
         specifier: ^5.104.5
         version: 5.104.5(@types/react@19.3.0)(react@19.3.1)
@@ -479,6 +485,13 @@ packages:
       vue:
         optional: true
 
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf':
+    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf}
+    version: 0.2.0-dist.d9c25af
+    engines: {node: '>=18'}
+    peerDependencies:
+      react: '>=18'
+
   '@oxc-project/types@0.155.0':
     resolution: {integrity: sha512-SeE8JPwW1xs1tHeNycjUtUBdhorRa8o4jlvjwk49R7/Z291i+4DQa7JJIgOm/TaYQZx+QrPQbVJ/9c8dMIZN8Q==}
 
@@ -566,6 +579,10 @@ packages:
 
   '@poppinss/exception@1.2.3':
     resolution: {integrity: sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw==}
+
+  '@resvg/resvg-wasm@2.6.2':
+    resolution: {integrity: sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw==}
+    engines: {node: '>= 10'}
 
   '@rolldown/binding-android-arm-eabi@1.2.15':
     resolution: {integrity: sha512-aLcgK9gIJ3YRvrrtfSBbRa27F5WrpiTaPulnFpsHPxpUHgFlSgnU4854MHwoRGEBhfRJDWCS2WQ7lIjskE9Olw==}
@@ -1298,6 +1315,10 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
   '@oxc-project/types@0.155.0': {}
 
   '@parcel/watcher-android-arm64@2.6.0':
@@ -1368,6 +1389,8 @@ snapshots:
       supports-color: 10.2.2
 
   '@poppinss/exception@1.2.3': {}
+
+  '@resvg/resvg-wasm@2.6.2': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.15':
     optional: true

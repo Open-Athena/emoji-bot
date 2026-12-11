@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
 import { getCreds, listEmoji } from './newEmoji'
 import { botTeamId, deleteMessage, postMessage, updateMessage } from './bot'
@@ -51,10 +52,10 @@ export class DigestCoordinator extends DurableObject<Env> {
         get: () => this.ctx.storage.get<DigestState>('digest'),
         put: state => this.ctx.storage.put('digest', state),
       }, {
-        post: (text, threadTs, username, iconEmoji) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username, iconEmoji),
+        post: (text, threadTs, username, icon) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username, icon),
         edit: (ts, text) => updateMessage(this.env.SLACK_BOT_TOKEN, channel, ts, text),
         remove: ts => deleteMessage(this.env.SLACK_BOT_TOKEN, channel, ts),
-      }, { presentation, ...rules,
+      }, { presentation, ...rules, avatarUrl: id => avatarUrl(this.env, id),
         leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined })
       return new Response(`${result}\n`)
     } catch (error) {

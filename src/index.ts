@@ -1,6 +1,7 @@
 import { checkNewEmoji } from './newEmoji'
 import { postLeaderboard, postWeekly } from './weekly'
 import { Env } from './env'
+import { isAvatarPath, serveAvatar } from './avatar'
 import { channelFor } from './env'
 import { collect, enqueue, status, userSlack, USAGE_CRON } from './collector'
 export { DigestCoordinator } from './coordinator'
@@ -24,6 +25,7 @@ export default {
 
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    if (isAvatarPath(url.pathname)) return serveAvatar(env, req)
     if (!env.TRIGGER_KEY || (req.headers.get('Authorization') !== `Bearer ${env.TRIGGER_KEY}` && url.searchParams.get('key') !== env.TRIGGER_KEY)) {
       return new Response('forbidden', { status: 403 })
     }

@@ -25,7 +25,7 @@ export function deploymentConfig(workspace: Workspace, root = process.cwd()) {
       SLACK_TEAM_DOMAIN: workspace.teamDomain, SLACK_TEAM_ID: workspace.teamId,
       EMOJI_CHANNEL: workspace.channel, STAGING_CHANNEL: workspace.stagingChannel ?? workspace.channel,
       STAGE: '0', ADMIN_USER_ID: workspace.adminUserId,
-      WEEK_STARTS_ON: String(workspace.weekStartsOn), TIME_ZONE: workspace.timeZone, PRESENTATION: JSON.stringify(workspace.presentation),
+      WEEK_STARTS_ON: String(workspace.weekStartsOn), TIME_ZONE: workspace.timeZone, PUBLIC_ORIGIN: new URL(workspace.workerUrl).origin, PRESENTATION: JSON.stringify(workspace.presentation),
       ...(workspace.leaderboard ? { LEADERBOARD_CHANNEL: workspace.leaderboard.channel, LEADERBOARD_TS: workspace.leaderboard.ts } : {}),
     },
   }
