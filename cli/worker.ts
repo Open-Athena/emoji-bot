@@ -2,17 +2,19 @@ import { parseArgs } from 'node:util'
 import { loadSetting } from './creds'
 import { loadWorkspace } from './workspace'
 import { loadCreds } from './creds'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { adminList } from '../src/session'
-import { emojiKey } from '../src/rollup'
+import { DigestState, emojiKey, refileWeeks, syncDigest } from '../src/rollup'
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  'dry-run': { type: 'boolean', short: 'n', default: false },
   url: { type: 'string', short: 'u' },
   workspace: { type: 'string', short: 'w' },
 } })
 const workspace = loadWorkspace(values.workspace)
 const baseUrl = values.url ?? workspace.workerUrl
 const action = positionals[0]
-if (!['run', 'status', 'smoke', 'init'].includes(action)) throw new Error('usage: worker --workspace NAME [--url URL] run|status|smoke|init')
+if (!['run', 'status', 'smoke', 'init', 'repost'].includes(action)) throw new Error('usage: worker --workspace NAME [--url URL] run|status|smoke|init|repost [--dry-run] WEEK...')
 if (action === 'init') {
   if (!workspace.channel) throw new Error('workspace requires channel')
   const since = Math.floor(Date.now() / 1000)
@@ -43,6 +45,34 @@ if (action === 'smoke') {
   const { isDeepStrictEqual } = await import('node:util')
   if (!isDeepStrictEqual(actual, state)) throw new Error('local stored state differs')
   console.log('local smoke passed: authorization, bootstrap, overwrite protection, persisted status')
+  process.exit(0)
+}
+if (action === 'repost') {
+  const weeks = positionals.slice(1)
+  const headers = { Authorization: `Bearer ${loadSetting('TRIGGER_KEY', workspace.name)}`, 'Content-Type': 'application/json' }
+  const status = await fetch(`${baseUrl}/status`, { headers })
+  if (!status.ok) throw new Error(`status: ${status.status} ${await status.text()}`)
+  const state = await status.json() as DigestState
+  // Replay the Worker's own code against the live state, recording Slack writes instead of making them.
+  let preview = refileWeeks(state, weeks, workspace)
+  const { session } = await loadCreds(workspace.name)
+  await syncDigest(await adminList(session), { get: async () => preview, put: async next => { preview = next } }, {
+    post: async (text, threadTs, username, iconEmoji) => {
+      console.log(`${threadTs ? '  reply' : 'post'} as "${username}"${iconEmoji ? ` ${iconEmoji}` : ''}: ${JSON.stringify(text)}`)
+      return 'preview'
+    },
+    edit: async (ts, text) => console.log(`edit ${ts}: ${JSON.stringify(text)}`),
+    remove: async ts => console.log(`delete ${ts}`),
+  }, { ...workspace })
+  if (values['dry-run']) process.exit(0)
+  mkdirSync('tmp', { recursive: true })
+  const backup = `tmp/${workspace.name}-digest-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+  writeFileSync(backup, `${JSON.stringify(state, null, 2)}\n`)
+  console.error(`saved previous state to ${backup}`)
+  const response = await fetch(`${baseUrl}/repost`, { method: 'POST', headers, body: JSON.stringify({ weeks }) })
+  const text = await response.text()
+  if (!response.ok) throw new Error(`repost: ${response.status} ${text}`)
+  console.log(text.trim())
   process.exit(0)
 }
 const response = await fetch(`${baseUrl}/${action}`, { headers: { Authorization: `Bearer ${loadSetting('TRIGGER_KEY', workspace.name)}` } })

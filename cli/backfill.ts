@@ -6,7 +6,7 @@ import { loadCreds, loadSetting } from './creds'
 import { loadWorkspace } from './workspace'
 import { adminList } from '../src/session'
 import { leaderboardPost } from '../src/formats'
-import { WEEK, DigestState, emojiKey, isoDate, rollupBody, weekSender, weekStart } from '../src/rollup'
+import { DigestState, emojiKey, localDate, rollupBody, weekKey, weekSender } from '../src/rollup'
 import { AdminEmoji } from '../src/types'
 
 const { values } = parseArgs({ options: {
@@ -24,13 +24,20 @@ const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8'))
 interface Snapshot { teamId: string, capturedAt: number, start: number, until: number, emoji: AdminEmoji[] }
 const markdown = (body: string) => body.replace(/^\*([^*]+)\*/, '**$1**')
 function windows(snapshot: Snapshot) {
-  const result: { key: string, emoji: AdminEmoji[] }[] = []
-  for (let begin = snapshot.start; begin < snapshot.until; begin += WEEK) {
-    const emoji = snapshot.emoji.filter(e => e.created >= begin && e.created < Math.min(begin + WEEK, snapshot.until))
-    // Like the live Worker, which only opens a week's thread when an emoji arrives.
-    if (emoji.length) result.push({ key: isoDate(begin), emoji })
+  // Like the live Worker, only weeks with an emoji get a thread.
+  const weeks = new Map<string, AdminEmoji[]>()
+  for (const e of snapshot.emoji) {
+    if (e.created < snapshot.start || e.created >= snapshot.until) continue
+    const key = weekKey(e.created, workspace.weekStartsOn, workspace.timeZone)
+    weeks.set(key, [...weeks.get(key) ?? [], e])
   }
-  return result
+  return [...weeks].sort(([a], [b]) => a.localeCompare(b)).map(([key, emoji]) => ({ key, emoji }))
+}
+/** Midnight starting `date` in the workspace's zone (offsets are multiples of 15 minutes, at most 14 hours). */
+function midnight(date: string): number {
+  let ts = Date.parse(`${date}T00:00:00Z`) / 1000 - 14 * 3600
+  while (localDate(ts, workspace.timeZone) < date) ts += 900
+  return ts
 }
 
 if (values.prepare || values.bootstrap) {
@@ -56,7 +63,7 @@ if (values.prepare || values.bootstrap) {
       const entry = session.threads[`week-${w.key}`]
       const posted = entry?.remotes?.prod
       if (entry?.state !== 'posted' || posted?.channel !== channel || typeof posted.ts !== 'string') throw new Error(`week ${w.key} not posted to production`)
-      state.weeks[w.key] = { emoji: w.emoji, days: {}, op: { ts: posted.ts, text: rollupBody(w.emoji, workspace.presentation) } }
+      state.weeks[w.key] = { emoji: w.emoji, days: {}, ...(workspace.timeZone === 'UTC' ? {} : { timeZone: workspace.timeZone }), op: { ts: posted.ts, text: rollupBody(w.emoji, workspace.presentation) } }
     }
     const key = loadSetting('TRIGGER_KEY', workspace.name)
     const response = await fetch(`${workspace.workerUrl}/bootstrap`, {
@@ -70,11 +77,12 @@ if (values.prepare || values.bootstrap) {
   if (existsSync(output)) throw new Error(`refusing to overwrite ${output}`)
   const startDate = values.start ?? workspace.historyStart
   if (!startDate) throw new Error('provide --start YYYY-MM-DD or historyStart; use worker init to track from now')
-  const start = Date.parse(`${startDate}T00:00:00Z`) / 1000
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(Date.parse(startDate))) throw new Error(`invalid start date: ${startDate}`)
+  const start = midnight(startDate)
   const capturedAt = Math.floor(Date.now() / 1000)
   const until = values.until ? Date.parse(values.until) / 1000 : capturedAt
-  if (!Number.isFinite(start) || !Number.isFinite(until) || until <= start || until > capturedAt || weekStart(start, workspace.weekStartsOn) !== start) {
-    throw new Error('invalid range; start must be the configured week boundary at 00:00 UTC')
+  if (!Number.isFinite(until) || until <= start || until > capturedAt || weekKey(start, workspace.weekStartsOn, workspace.timeZone) !== startDate) {
+    throw new Error(`invalid range; start must be the first day of a configured week (${workspace.timeZone})`)
   }
   const { session } = await loadCreds(workspace.name)
   const emoji = (await adminList(session)).filter(e => e.created < until)
@@ -88,5 +96,5 @@ if (values.prepare || values.bootstrap) {
 }
 
 function snapshotBody(snapshot: Snapshot): string {
-  return `${leaderboardPost(snapshot.emoji, { presentation: workspace.presentation })}\n\nAs of ${isoDate(snapshot.until)}. Counts include aliases and currently existing emoji; weekly history below starts ${isoDate(snapshot.start)} (UTC).`
+  return `${leaderboardPost(snapshot.emoji, { presentation: workspace.presentation })}\n\nAs of ${localDate(snapshot.until, workspace.timeZone)}. Counts include aliases and currently existing emoji; weekly history below starts ${localDate(snapshot.start, workspace.timeZone)} (${workspace.timeZone}).`
 }

@@ -31,6 +31,7 @@ export default {
     switch (url.pathname) {
       case '/run': return run(env)
       case '/bootstrap':
+      case '/repost':
       case '/status':
         if (!env.DIGEST) return new Response('threaded digest disabled', { status: 404 })
         return env.DIGEST.getByName(channelFor(env)).fetch(req)

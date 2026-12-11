@@ -1,10 +1,10 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Env, channelFor } from './env'
 import { getCreds, listEmoji } from './newEmoji'
-import { botTeamId, postMessage, updateMessage } from './bot'
+import { botTeamId, deleteMessage, postMessage, updateMessage } from './bot'
 import { sessionTeamId } from './session'
-import { parsePresentation, weekDay } from './presentation'
-import { DigestState, bootstrapConflict, syncDigest } from './rollup'
+import { parsePresentation, timeZone, weekDay } from './presentation'
+import { DigestState, bootstrapConflict, refileWeeks, syncDigest } from './rollup'
 
 export class DigestCoordinator extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve()
@@ -27,7 +27,16 @@ export class DigestCoordinator extends DurableObject<Env> {
         return new Response('bootstrapped\n')
       }
       if (path === '/status') return Response.json(await this.ctx.storage.get('digest') ?? null)
-      if (path !== '/run') return new Response('not found', { status: 404 })
+      const repost = path === '/repost' && req.method === 'POST'
+      if (path !== '/run' && !repost) return new Response('not found', { status: 404 })
+      const rules = { weekStartsOn: weekDay(Number(this.env.WEEK_STARTS_ON ?? 5)), timeZone: timeZone(this.env.TIME_ZONE) }
+      let refiled: DigestState | undefined
+      if (repost) {
+        const { weeks } = await req.json<{ weeks: string[] }>()
+        const state = await this.ctx.storage.get<DigestState>('digest')
+        if (!state) return new Response('not bootstrapped', { status: 409 })
+        try { refiled = refileWeeks(state, weeks, rules) } catch (e) { return new Response((e as Error).message, { status: 400 }) }
+      }
       const channel = channelFor(this.env)
       if (!this.env.SLACK_TEAM_ID || await botTeamId(this.env.SLACK_BOT_TOKEN) !== this.env.SLACK_TEAM_ID ||
         await sessionTeamId(await getCreds(this.env)) !== this.env.SLACK_TEAM_ID) {
@@ -37,13 +46,15 @@ export class DigestCoordinator extends DurableObject<Env> {
       const all = await listEmoji(this.env)
       // Keep observation history so later deletions don't erase the source data.
       await this.env.STATE.put(`snapshots/${new Date().toISOString().slice(0, 10)}`, JSON.stringify(all))
+      if (refiled) await this.ctx.storage.put('digest', refiled)
       const result = await syncDigest(all, {
         get: () => this.ctx.storage.get<DigestState>('digest'),
         put: state => this.ctx.storage.put('digest', state),
       }, {
         post: (text, threadTs, username, iconEmoji) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username, iconEmoji),
         edit: (ts, text) => updateMessage(this.env.SLACK_BOT_TOKEN, channel, ts, text),
-      }, { presentation, weekStartsOn: weekDay(Number(this.env.WEEK_STARTS_ON ?? 5)),
+        remove: ts => deleteMessage(this.env.SLACK_BOT_TOKEN, channel, ts),
+      }, { presentation, ...rules,
         leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined })
       return new Response(`${result}\n`)
     } catch (error) {

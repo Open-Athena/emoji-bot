@@ -1,5 +1,5 @@
 import { hasScope, type Gate } from '@open-athena/auth'
-import type { DigestState } from '../../src/rollup'
+import { localDate, type DigestState } from '../../src/rollup'
 import type { SiteData } from '../src/types'
 import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows } from '../../src/usage'
 import { status as collectorStatus } from '../../src/collector'
@@ -53,7 +53,7 @@ export async function dataset(env: SiteEnv): Promise<SiteData> {
     date, ts: week.op?.ts, emoji: week.emoji,
     days: Object.entries(week.days).sort(([a], [b]) => b.localeCompare(a)).map(([key, day]) => {
       const [date, user] = key.split('/')
-      return { date, ts: day.ts, emoji: week.emoji.filter(e => new Date(e.created * 1000).toISOString().slice(0, 10) === date && (!user || e.user_id === user)) }
+      return { date, ts: day.ts, emoji: week.emoji.filter(e => localDate(e.created, week.timeZone) === date && (!user || e.user_id === user)) }
     }),
   }))
   const { catalog, latest } = await latestCatalog(env)

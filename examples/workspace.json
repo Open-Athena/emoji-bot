@@ -9,7 +9,8 @@
   "adminUserId": "UEXAMPLE",
   "accountId": "00000000000000000000000000000000",
   "kvNamespaceId": "00000000000000000000000000000000",
-  "weekStartsOn": 5,
+  "weekStartsOn": 1,
+  "timeZone": "America/New_York",
   "cron": "7 * * * *",
   "presentation": {
     "avatarEmoji": { "UALICE": "alice" },

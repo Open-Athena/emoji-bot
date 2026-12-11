@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'dotenv'
-import { parsePresentation, weekDay, type Presentation } from '../src/presentation'
+import { parsePresentation, timeZone, weekDay, type Presentation } from '../src/presentation'
 
 export const projectRoot = fileURLToPath(new URL('../', import.meta.url))
 
@@ -23,6 +23,8 @@ export interface Workspace {
   leaderboard?: { channel: string, ts: string }
   historyStart?: string
   weekStartsOn: number
+  /** IANA zone for week and day boundaries. */
+  timeZone: string
   cron: string
   presentation: Presentation
 }
@@ -65,6 +67,7 @@ export function parseWorkspace(value: unknown, root: string): Workspace {
     adminUserId: str('adminUserId', false), accountId: str('accountId', false), kvNamespaceId: str('kvNamespaceId', false), usageDatabaseId,
     secretsFile: isAbsolute(file) ? file : resolve(root, file),
     historyStart: str('historyStart', false), weekStartsOn: weekDay(obj.weekStartsOn === undefined ? undefined : Number(obj.weekStartsOn)),
+    timeZone: timeZone(str('timeZone', false)),
     cron: str('cron', false) ?? '7 * * * *', presentation: parsePresentation(obj.presentation),
   }
 }

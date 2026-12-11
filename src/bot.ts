@@ -70,6 +70,15 @@ export async function updateMessage(token: string, channel: string, ts: string, 
   await botApi(token, 'chat.update', { channel, ts, text, parse: 'none', link_names: false })
 }
 
+/** Delete one of the bot's own messages; already gone counts as done. */
+export async function deleteMessage(token: string, channel: string, ts: string): Promise<void> {
+  try {
+    await botApi(token, 'chat.delete', { channel, ts })
+  } catch (e) {
+    if ((e as Error).message !== 'chat.delete: message_not_found') throw e
+  }
+}
+
 /** Official emoji map (name -> url / "alias:foo"); no dates or authors. Fallback data source. */
 export async function emojiList(token: string): Promise<Record<string, string>> {
   const json = await botApi(token, 'emoji.list')

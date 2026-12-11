@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { dailyPost, leaderboardPost, pinnedLeaderboardPost } from '../src/formats'
 import { AdminEmoji } from '../src/types'
-import { DigestState, DigestSlack, bootstrapConflict, emojiKey, isoDate, rollupBody, syncDigest, weekSender, weekStart } from '../src/rollup'
+import { DigestState, DigestSlack, bootstrapConflict, emojiKey, isoDate, refileWeeks, rollupBody, syncDigest, weekKey, weekSender, weekStart } from '../src/rollup'
 
 const time = (date: string) => Date.parse(date) / 1000
 function emoji(name: string, date: string, user = 'Alice', alias = false): AdminEmoji {
@@ -15,6 +15,7 @@ function harness(initial: DigestState | undefined) {
   const slack: DigestSlack = {
     post: async (body, thread, sender) => { calls.push(['post', body, thread, sender]); return `ts-${calls.length}` },
     edit: async (ts, body) => { calls.push(['edit', ts, body]) },
+    remove: async ts => { calls.push(['remove', ts]) },
   }
   return { calls, slack, store: {
     get: async () => structuredClone(saved),
@@ -60,6 +61,69 @@ test('Friday UTC boundaries, including exact midnight', () => {
   assert.deepEqual(['2026-10-08T23:59:59Z', '2026-10-09T00:00:00Z', '2026-10-15T23:59:59Z', '2026-10-16T00:00:00Z']
     .map(t => isoDate(weekStart(time(t)))), ['2026-10-02', '2026-10-09', '2026-10-09', '2026-10-16'])
   assert.equal(weekSender(time('2026-10-09')), 'Week of October 9')
+})
+
+test('Monday New York boundaries, across both DST changes', () => {
+  const key = (t: string) => weekKey(time(t), 1, 'America/New_York')
+  assert.deepEqual([
+    '2026-12-14T04:59:59Z', '2026-12-14T05:00:00Z', // EST
+    '2026-11-01T03:59:59Z', '2026-11-02T04:59:59Z', '2026-11-02T05:00:00Z', // EDT ends Sunday, Nov 1
+    '2026-03-09T03:59:59Z', '2026-03-09T04:00:00Z', // EDT starts Sunday, Mar 8
+  ].map(key), ['2026-12-07', '2026-12-14', '2026-10-26', '2026-10-26', '2026-11-02', '2026-03-02', '2026-03-09'])
+})
+
+test('new rules leave posted UTC weeks alone and split new weeks by local day', async () => {
+  const h = harness(empty())
+  const old = emoji('old', '2026-10-10T01:00:00Z') // Oct 9 in New York
+  await syncDigest([old], h.store, h.slack)
+  h.calls.length = 0
+  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
+  await syncDigest([old], h.store, h.slack, rules)
+  assert.deepEqual(h.calls, [])
+  const late = emoji('late', '2026-10-13T01:00:00Z') // Monday evening, Oct 12 in New York
+  await syncDigest([old, late], h.store, h.slack, rules)
+  const body = '*1 emoji added*\n\n• Alice — :late:'
+  assert.deepEqual(h.calls, [['post', body, undefined, 'Week of October 12'], ['post', body, 'ts-1', '2026-10-12']])
+})
+
+test('reposting weeks refiles them under new rules, and an interrupted swap resumes without duplicates', async () => {
+  const h = harness(empty())
+  const a = emoji('a', '2026-10-12T15:00:00Z')
+  const b = emoji('b', '2026-10-16T01:00:00Z', 'Bob') // Friday in UTC, Thursday evening in New York
+  const other = emoji('other', '2026-10-24T12:00:00Z')
+  const all = [a, b, other]
+  await syncDigest(all, h.store, h.slack)
+  assert.deepEqual(h.calls.map(([, , thread, sender]) => [thread, sender]), [
+    [undefined, 'Week of October 9'], ['ts-1', '2026-10-12'],
+    [undefined, 'Week of October 16'], ['ts-3', '2026-10-16'],
+    [undefined, 'Week of October 23'], ['ts-5', '2026-10-24'],
+  ])
+  const before = h.state()
+  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
+  assert.throws(() => refileWeeks(before, ['2026-10-12'], rules), { message: 'no such week: 2026-10-12' })
+  assert.throws(() => refileWeeks({ ...before, pending: { week: '2026-10-09', text: '' } }, ['2026-10-09'], rules),
+    { message: 'unresolved Slack post; inspect before reposting' })
+
+  await h.store.put(refileWeeks(before, ['2026-10-16', '2026-10-09'], rules))
+  assert.deepEqual(h.state().deleting, ['ts-2', 'ts-1', 'ts-4', 'ts-3'])
+  h.calls.length = 0
+  let removals = 0
+  const flaky = { ...h.slack, remove: async (ts: string) => { if (++removals === 3) throw new Error('network'); await h.slack.remove(ts) } }
+  await assert.rejects(syncDigest(all, h.store, flaky, rules), { message: 'network' })
+  assert.deepEqual(h.state().deleting, ['ts-4', 'ts-3'])
+  await syncDigest(all, h.store, h.slack, rules)
+  assert.deepEqual(h.calls, [
+    ['remove', 'ts-2'], ['remove', 'ts-1'], ['remove', 'ts-4'], ['remove', 'ts-3'],
+    ['post', '*2 emoji added*\n\n• Alice — :a:\n• Bob — :b:', undefined, 'Week of October 12'],
+    ['post', '*1 emoji added*\n\n• Alice — :a:', 'ts-5', '2026-10-12'],
+    ['post', '*1 emoji added*\n\n• Bob — :b:', 'ts-5', '2026-10-15'],
+  ])
+  assert.deepEqual(Object.keys(h.state().weeks).sort(), ['2026-10-12', '2026-10-23'])
+  assert.deepEqual(h.state().weeks['2026-10-23'], before.weeks['2026-10-23'])
+  assert.equal(h.state().deleting, undefined)
+  h.calls.length = 0
+  await syncDigest(all, h.store, h.slack, rules)
+  assert.deepEqual(h.calls, [])
 })
 
 test('plain names, contributor counts, aliases, and stable chronological order', () => {

@@ -38,3 +38,8 @@ export function weekDay(value: number = 5): number {
   if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('weekStartsOn must be 0 (Sunday) through 6 (Saturday)')
   return value
 }
+
+export function timeZone(value: string = 'UTC'): string {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: value }) } catch { throw new Error(`invalid timeZone: ${value}`) }
+  return value
+}

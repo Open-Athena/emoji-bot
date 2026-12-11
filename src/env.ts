@@ -15,6 +15,8 @@ export interface Env {
   SLACK_TEAM_ID: string
   PRESENTATION?: string
   WEEK_STARTS_ON?: string
+  /** IANA zone for week and day boundaries; default UTC. */
+  TIME_ZONE?: string
   EMOJI_CHANNEL: string
   LEADERBOARD_CHANNEL?: string
   LEADERBOARD_TS?: string

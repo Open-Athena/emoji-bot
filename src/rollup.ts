@@ -9,6 +9,16 @@ export function weekStart(ts: number, startsOn = 5): number {
   const anchor = ((weekDay(startsOn) - 4 + 7) % 7) * DAY
   return anchor + Math.floor((ts - anchor) / WEEK) * WEEK
 }
+
+/** Calendar date (`YYYY-MM-DD`) of `ts` in an IANA time zone. */
+export function localDate(ts: number, timeZone = 'UTC'): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ts * 1000))
+  const part = (type: string) => parts.find(p => p.type === type)!.value
+  return `${part('year')}-${part('month')}-${part('day')}`
+}
+/** First date of the week containing `ts`. Arithmetic is on calendar dates, so DST weeks need no special case. */
+export const weekKey = (ts: number, startsOn = 5, timeZone = 'UTC') =>
+  isoDate(weekStart(Date.parse(localDate(ts, timeZone)) / 1000, startsOn))
 export const emojiKey = (e: AdminEmoji) => `${e.created}:${e.name}`
 export const weekSender = (start: number) => `Week of ${new Intl.DateTimeFormat('en-US', {
   month: 'long', day: 'numeric', timeZone: 'UTC',
@@ -44,7 +54,10 @@ export interface WeekRecord {
   emoji: AdminEmoji[]
   op?: MessageRecord
   days: Record<string, MessageRecord>
+  /** Zone its day replies are split by, fixed at creation so a config change never regroups posted days. Absent: UTC. */
+  timeZone?: string
 }
+export interface WeekRules { weekStartsOn?: number, timeZone?: string }
 export interface DigestState {
   channel: string
   since: number
@@ -53,6 +66,8 @@ export interface DigestState {
   leaderboard?: MessageRecord
   /** Saved before a new post. Ambiguous failures require inspection, never a blind repost. */
   pending?: { week: string, day?: string, text: string }
+  /** Messages of reposted weeks still to delete, replies before their parent. */
+  deleting?: string[]
 }
 export interface DigestStore {
   get(): Promise<DigestState | undefined>
@@ -61,6 +76,32 @@ export interface DigestStore {
 export interface DigestSlack {
   post(text: string, threadTs: string | undefined, username: string, iconEmoji?: string): Promise<string>
   edit(ts: string, text: string): Promise<void>
+  /** Must succeed if the message is already gone: an interrupted deletion is retried. */
+  remove(ts: string): Promise<void>
+}
+
+function fileEmoji(state: DigestState, e: AdminEmoji, { weekStartsOn, timeZone = 'UTC' }: WeekRules): void {
+  const week = state.weeks[weekKey(e.created, weekStartsOn, timeZone)] ??= { emoji: [], days: {}, ...(timeZone === 'UTC' ? {} : { timeZone }) }
+  if (!week.emoji.some(old => emojiKey(old) === emojiKey(e))) week.emoji.push(e)
+}
+
+/**
+ * Re-file posted weeks' emoji under the current week rules. Slack fixes a message's sender ("Week of …") at post time,
+ * so relabeling takes new messages: the old ones are queued in `deleting`, and the next `syncDigest` swaps them.
+ */
+export function refileWeeks(previous: DigestState, keys: string[], rules: WeekRules): DigestState {
+  if (previous.pending) throw new Error('unresolved Slack post; inspect before reposting')
+  const state = structuredClone(previous)
+  const weeks = [...new Set(keys)].sort().map(key => {
+    if (!Object.hasOwn(state.weeks, key)) throw new Error(`no such week: ${key}`)
+    const week = state.weeks[key]
+    delete state.weeks[key]
+    return week
+  })
+  if (!weeks.length) throw new Error('no weeks to repost')
+  state.deleting = [...state.deleting ?? [], ...weeks.flatMap(w => [...Object.values(w.days), ...(w.op ? [w.op] : [])].map(m => m.ts))]
+  for (const e of weeks.flatMap(w => w.emoji)) fileEmoji(state, e, rules)
+  return state
 }
 
 /**
@@ -80,12 +121,18 @@ export function bootstrapConflict(existing: DigestState | undefined, next: Diges
 /** Caller serializes runs; persist every successful write before the next side effect. */
 export async function syncDigest(
   all: AdminEmoji[], store: DigestStore, slack: DigestSlack,
-  options: { leaderboardTs?: string, presentation?: Presentation, weekStartsOn?: number } = {},
+  options: { leaderboardTs?: string, presentation?: Presentation } & WeekRules = {},
 ): Promise<string> {
-  const { leaderboardTs, presentation = {}, weekStartsOn = 5 } = options
+  const { leaderboardTs, presentation = {} } = options
   const state = await store.get()
   if (!state) throw new Error('Backfill must be bootstrapped before daily posting')
   if (state.pending) throw new Error(`Unresolved Slack post for ${state.pending.week}/${state.pending.day ?? 'OP'}; inspect before retrying`)
+  while (state.deleting?.length) {
+    await slack.remove(state.deleting[0])
+    state.deleting.shift()
+    if (!state.deleting.length) delete state.deleting
+    await store.put(state)
+  }
   let leaderboardUpdated = false
   if (leaderboardTs) {
     const text = pinnedLeaderboardPost(all, presentation)
@@ -98,11 +145,7 @@ export async function syncDigest(
   }
   const seen = new Set(state.seen)
   const added = all.filter(e => !seen.has(emojiKey(e)) && e.created >= state.since)
-  for (const e of added) {
-    const key = isoDate(weekStart(e.created, weekStartsOn))
-    const week = state.weeks[key] ??= { emoji: [], days: {} }
-    if (!week.emoji.some(old => emojiKey(old) === emojiKey(e))) week.emoji.push(e)
-  }
+  for (const e of added) fileEmoji(state, e, options)
   await store.put(state)
 
   // Reconcile all stored weeks too: an earlier run may have failed during an edit.
@@ -126,9 +169,10 @@ export async function syncDigest(
       week.op.text = body
       await store.put(state)
     }
-    const days = [...new Set(week.emoji.filter(e => e.created >= state.since).map(e => isoDate(e.created)))].sort()
+    const dayOf = (e: AdminEmoji) => localDate(e.created, week.timeZone)
+    const days = [...new Set(week.emoji.filter(e => e.created >= state.since).map(dayOf))].sort()
     for (const day of days) {
-      const emoji = week.emoji.filter(e => isoDate(e.created) === day && e.created >= state.since)
+      const emoji = week.emoji.filter(e => dayOf(e) === day && e.created >= state.since)
       for (const reply of dayReplies(emoji, day, !!week.days[day], presentation)) {
         const have = week.days[reply.key]
         if (!have) {

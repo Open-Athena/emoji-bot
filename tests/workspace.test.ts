@@ -21,8 +21,9 @@ test('workspace validation and deployment bindings are explicit and independent'
   assert.deepEqual(config.triggers, { crons: ['7 * * * *'] })
   assert.deepEqual(config.vars, {
     SLACK_TEAM_DOMAIN: 'test', SLACK_TEAM_ID: 'TTEST', EMOJI_CHANNEL: 'CTEST', STAGING_CHANNEL: 'CTEST',
-    STAGE: '0', ADMIN_USER_ID: 'UTEST', WEEK_STARTS_ON: '5', PRESENTATION: '{}',
+    STAGE: '0', ADMIN_USER_ID: 'UTEST', WEEK_STARTS_ON: '5', TIME_ZONE: 'UTC', PRESENTATION: '{}',
   })
+  assert.throws(() => parseWorkspace({ ...base, timeZone: 'America/Nowhere' }, '/project'), { message: 'invalid timeZone: America/Nowhere' })
   assert.throws(() => parseWorkspace({ ...base, teamId: '' }, '/project'), { message: 'workspace requires teamId' })
   assert.throws(() => deploymentConfig(parseWorkspace({ ...base, channel: undefined }, '/project')), { message: 'workspace requires channel before deployment' })
 })
