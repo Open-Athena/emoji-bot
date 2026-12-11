@@ -1,8 +1,9 @@
 import { DurableObject } from 'cloudflare:workers'
+import { SlackApiError } from '@open-athena/thrds'
 import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
 import { getCreds, listEmoji } from './newEmoji'
-import { botTeamId, deleteMessage, postMessage, updateMessage } from './bot'
+import { botTeamId, slackFor } from './bot'
 import { sessionTeamId } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
 import { DigestState, bootstrapConflict, refileWeeks, syncDigest } from './rollup'
@@ -39,6 +40,7 @@ export class DigestCoordinator extends DurableObject<Env> {
         try { refiled = refileWeeks(state, weeks, rules) } catch (e) { return new Response((e as Error).message, { status: 400 }) }
       }
       const channel = channelFor(this.env)
+      const client = slackFor(this.env.SLACK_BOT_TOKEN, channel)
       if (!this.env.SLACK_TEAM_ID || await botTeamId(this.env.SLACK_BOT_TOKEN) !== this.env.SLACK_TEAM_ID ||
         await sessionTeamId(await getCreds(this.env)) !== this.env.SLACK_TEAM_ID) {
         throw new Error('workspace identity mismatch; refusing to post')
@@ -52,16 +54,23 @@ export class DigestCoordinator extends DurableObject<Env> {
         get: () => this.ctx.storage.get<DigestState>('digest'),
         put: state => this.ctx.storage.put('digest', state),
       }, {
-        post: (text, threadTs, username, icon) => postMessage(this.env.SLACK_BOT_TOKEN, channel, text, threadTs, username, icon),
-        edit: (ts, text) => updateMessage(this.env.SLACK_BOT_TOKEN, channel, ts, text),
-        remove: ts => deleteMessage(this.env.SLACK_BOT_TOKEN, channel, ts),
+        post: async (text, threadTs, username, icon) =>
+          (await client.post({ text, username, ...(icon?.url ? { iconUrl: icon.url } : icon?.emoji ? { iconEmoji: icon.emoji } : {}) }, threadTs)).id,
+        edit: async (ts, text) => { await client.edit(ts, text) },
+        remove: async ts => {
+          try {
+            await client.delete(ts, { orphansOk: true })
+          } catch (e) {
+            if (!(e instanceof SlackApiError && e.code === 'message_not_found')) throw e
+          }
+        },
       }, { presentation, ...rules, avatarUrl: id => avatarUrl(this.env, id),
         leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined })
       return new Response(`${result}\n`)
     } catch (error) {
       const lastAlert = await this.ctx.storage.get<number>('lastAlert') ?? 0
       if (Date.now() - lastAlert > 86400000) {
-        await postMessage(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID,
+        await slackFor(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID).post(
           'Emoji digest paused after an error. Check the Worker logs and authenticated /status before retrying; unresolved post intents must be inspected to avoid duplicate messages.')
         await this.ctx.storage.put('lastAlert', Date.now())
       }

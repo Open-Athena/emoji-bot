@@ -1,5 +1,5 @@
 /** Daily job: detect emoji added since the last run and post them, grouped by contributor. */
-import { emojiList, postMessage } from './bot'
+import { emojiList, slackFor } from './bot'
 import { dailyPost, names } from './formats'
 import { adminList, fetchXoxc, SessionAuthError, SessionCreds } from './session'
 import { Env, channelFor } from './env'
@@ -50,7 +50,7 @@ export async function checkNewEmoji(env: Env): Promise<string> {
   }
 
   const added = all.filter(e => e.created > state.watermark).sort((a, b) => a.created - b.created)
-  if (added.length) await postMessage(env.SLACK_BOT_TOKEN, channelFor(env), dailyPost(added))
+  if (added.length) await slackFor(env.SLACK_BOT_TOKEN, channelFor(env)).post(dailyPost(added))
   await env.STATE.put(STATE_KEY, JSON.stringify({ watermark, names: emojiNames } satisfies State))
   return added.length ? `posted ${added.length} new emoji` : 'no new emoji'
 }
@@ -60,9 +60,7 @@ export async function checkNewEmoji(env: Env): Promise<string> {
  * against the snapshot (no author/date available), and DM the admin to refresh it.
  */
 async function fallbackDiff(env: Env, state: State | null, cause: SessionAuthError): Promise<string> {
-  await postMessage(
-    env.SLACK_BOT_TOKEN,
-    env.ADMIN_USER_ID,
+  await slackFor(env.SLACK_BOT_TOKEN, env.ADMIN_USER_ID).post(
     `:warning: emoji-bot session cookie is stale (\`${cause.message}\`) — ` +
     `re-extract the \`d\` cookie and \`wrangler secret put SLACK_XOXD\`. ` +
     `Falling back to \`emoji.list\` diffing (no author info) meanwhile.`,
@@ -75,11 +73,7 @@ async function fallbackDiff(env: Env, state: State | null, cause: SessionAuthErr
   const prev = new Set(state.names)
   const added = current.filter(n => !prev.has(n))
   if (added.length) {
-    await postMessage(
-      env.SLACK_BOT_TOKEN,
-      channelFor(env),
-      `*${added.length} new emoji*\n${added.map(n => `:${n}:`).join(' ')}`,
-    )
+    await slackFor(env.SLACK_BOT_TOKEN, channelFor(env)).post(`*${added.length} new emoji*\n${added.map(n => `:${n}:`).join(' ')}`)
   }
   await env.STATE.put(STATE_KEY, JSON.stringify({ ...state, names: current } satisfies State))
   return `fallback: posted ${added.length} new emoji`

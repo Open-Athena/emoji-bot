@@ -8,7 +8,7 @@
  */
 import { parseArgs } from 'node:util'
 import { loadCreds } from './creds'
-import { postMessage } from '../src/bot'
+import { slackFor } from '../src/bot'
 import { dailyPost, leaderboardPost, weeklyPost, windowRank, byUser } from '../src/formats'
 import { adminList } from '../src/session'
 
@@ -58,6 +58,6 @@ const text = render()
 console.log(text)
 
 if (opts.post) {
-  const ts = await postMessage(botToken, opts.channel!, text)
+  const { id: ts } = await slackFor(botToken, opts.channel!).post(text)
   err(`posted to ${opts.channel} (ts ${ts})`)
 }

@@ -1,5 +1,4 @@
 import { byUser, displayEmoji, names, pinnedLeaderboardPost, roster } from './formats'
-import type { Icon } from './bot'
 import { AdminEmoji } from './types'
 import { mapped, weekDay, type Presentation } from './presentation'
 
@@ -47,6 +46,9 @@ function dayReplies(emoji: AdminEmoji[], day: string, posted: boolean, presentat
     return { key: `${day}/${id}`, userId: id, text: names(list, presentation), username: `${mapped(presentation.contributorNames, id) ?? list[0].user_display_name} · ${dayLabel(day)}` }
   })
 }
+
+/** A post's avatar; Slack takes one, so `url` wins. */
+export interface Icon { url?: string, emoji?: string }
 
 async function senderIcon(id: string, presentation: Presentation, avatarUrl?: (userId: string) => Promise<string | null>): Promise<Icon | undefined> {
   const url = await avatarUrl?.(id)
