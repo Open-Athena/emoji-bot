@@ -15,8 +15,8 @@ importers:
         specifier: github:Open-Athena/auth#be3cdf2a6839a1854036dcfc6afd71ab71aba596
         version: https://codeload.github.com/Open-Athena/auth/tar.gz/be3cdf2a6839a1854036dcfc6afd71ab71aba596(@cloudflare/workers-types@4.20260702.1)(@floating-ui/react@0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@open-athena/thrds':
-        specifier: github:Open-Athena/thrds#568f4c59d5b0121802ad02f7721dc73b4b77d5bf
-        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf(react@19.3.1)
+        specifier: github:Open-Athena/thrds#6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75
+        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75(react@19.3.1)
       '@resvg/resvg-wasm':
         specifier: 2.6.2
         version: 2.6.2
@@ -485,9 +485,9 @@ packages:
       vue:
         optional: true
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf':
-    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf}
-    version: 0.2.0-dist.d9c25af
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75':
+    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75}
+    version: 0.2.0-dist.5a0cd26
     engines: {node: '>=18'}
     peerDependencies:
       react: '>=18'
@@ -1315,7 +1315,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/568f4c59d5b0121802ad02f7721dc73b4b77d5bf(react@19.3.1)':
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75(react@19.3.1)':
     dependencies:
       react: 19.3.1
 

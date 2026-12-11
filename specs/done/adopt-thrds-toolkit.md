@@ -1,6 +1,6 @@
 # Adopt the `@open-athena/thrds` TS toolkit
 
-Status: done (2026-12-11). Emoji-bot's Slack plumbing runs on [`@open-athena/thrds`][thrds] (`ts-dist` `568f4c5` = `0.2.0-dist.d9c25af`): transport through `SlackClient`, weekly threads through `syncSlots`, the pinned leaderboard through `upsert`, badged sender avatars through `/avatar` + `/kv`. Domain logic (emoji history, `seen`/`since`, rendering, presentation, week rules, reposting) stays here. The thrds session's original proposal is this file's first commit; this version describes what was built. Survey context: [`slack-toolkit-reuse.md`][reuse].
+Status: done (2026-12-11). Emoji-bot's Slack plumbing runs on [`@open-athena/thrds`][thrds] (`ts-dist` `6b342fa` = `0.2.0-dist.5a0cd26`): transport through `SlackClient`, weekly threads through `syncSlots`, the pinned leaderboard through `upsert`, badged sender avatars through `/avatar` + `/kv`. Domain logic (emoji history, `seen`/`since`, rendering, presentation, week rules, reposting) stays here. The thrds session's original proposal is this file's first commit; this version describes what was built. Survey context: [`slack-toolkit-reuse.md`][reuse].
 
 ## Mapping (as built)
 
@@ -24,7 +24,7 @@ Status: done (2026-12-11). Emoji-bot's Slack plumbing runs on [`@open-athena/thr
 
 **Rendering.** `syncSlots(client, store, { key: 'week:<start>', render })`: `render` runs after crash recovery, so a day whose interrupted post was adopted counts as posted (the "a day already posted as one reply stays one reply" rule, gap G4). A contributor's badged photo (`avatarUrl`) is only made for slots not yet posted. Slot names are the v1 `days` keys, unchanged.
 
-**Leaderboard.** `upsert(client, store, 'leaderboard:<ts>', text, { ts })`: edit-only (G2); a deleted pin throws `message_not_found`. The ts is in the key because thrds ignores a `{ ts, msg }` parent's `ts` when the store already has a record for another ts (filed for thrds as `specs/emoji-bot-edit-only-parent-ts.md` in its `ts` worktree); a re-pointed leaderboard gets a fresh record.
+**Leaderboard.** `upsert(client, store, 'leaderboard:<ts>', text, { ts })`: edit-only (G2); a deleted pin throws `message_not_found`. The ts is in the key, so a re-pointed leaderboard gets a fresh record. (Before thrds `5a0cd26`, a stored record for another ts made a `{ ts, msg }` parent edit the old message; reported from here, fixed in `ts-dist` `6b342fa`, which this pins.)
 
 **Recovery and deletion.** Posts are tagged (`thrds_slot` metadata with `thrds_key`, `thrds_slot`, `thrds_hash`). A post that timed out is `pending`; the next run scans (`conversations.history` for an OP, `conversations.replies` for a reply) and ADOPTs it, or posts once more if it never landed. That needs `channels:history` / `groups:history`: the OA bot token has both, and `manifest.json` now lists `channels:history` too. `onGone: 'throw'` keeps the old fail-closed behavior for messages deleted by hand (G3): the run fails and the admin is alerted, rather than an OP being reposted out of week order.
 
@@ -45,7 +45,7 @@ Status: done (2026-12-11). Emoji-bot's Slack plumbing runs on [`@open-athena/thr
 
 ## Toolkit gaps
 
-G1–G11 from the proposal were resolved in thrds `ts` before this landed (2026-11-18). New: an edit-only parent with a stale stored ts (`specs/emoji-bot-edit-only-parent-ts.md` in thrds' `ts` worktree, not yet committed there; workaround above: ts in the leaderboard key).
+G1–G11 from the proposal were resolved in thrds `ts` before this landed (2026-11-18). New, found here: an edit-only parent with a stale stored ts edited the stored ts, not the given one. Fixed in thrds `5a0cd26` (its `specs/done/emoji-bot-edit-only-parent-ts.md`); emoji-bot pins `ts-dist` `6b342fa`. The `leaderboard:<ts>` keys stay.
 
 [thrds]: https://github.com/Open-Athena/thrds/tree/ts
 [reuse]: https://github.com/Open-Athena/thrds/blob/ts/specs/slack-toolkit-reuse.md
