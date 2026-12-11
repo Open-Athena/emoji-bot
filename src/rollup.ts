@@ -1,3 +1,7 @@
+import {
+  SlackApiError, msgHash, syncSlots, tagSlot, upsert,
+  type Sender, type SlotClient, type SlotRecord, type SlotSpec, type SlotState, type SlotStore,
+} from '@open-athena/thrds'
 import { byUser, displayEmoji, names, pinnedLeaderboardPost, roster } from './formats'
 import { AdminEmoji } from './types'
 import { mapped, weekDay, type Presentation } from './presentation'
@@ -33,130 +37,180 @@ export function rollupBody(emoji: AdminEmoji[], presentation: Presentation = {})
 
 const dayLabel = (day: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
 
-interface Reply { key: string, text: string, username: string, userId?: string }
+interface Reply { slot: string, text: string, username: string, userId?: string }
 
 /**
  * A day's thread replies. Slack fixes a message's sender at post time, so a day already posted as one reply stays one
  * reply; `person-day` applies only to days not yet posted, keyed `<day>/<user id>`.
  */
 function dayReplies(emoji: AdminEmoji[], day: string, posted: boolean, presentation: Presentation): Reply[] {
-  if (posted || presentation.threadReplies !== 'person-day') return [{ key: day, text: rollupBody(emoji, presentation), username: day }]
+  if (posted || presentation.threadReplies !== 'person-day') return [{ slot: day, text: rollupBody(emoji, presentation), username: day }]
   const sorted = displayEmoji(emoji)
   return byUser(sorted).map(([id, list]) => {
-    return { key: `${day}/${id}`, userId: id, text: names(list, presentation), username: `${mapped(presentation.contributorNames, id) ?? list[0].user_display_name} · ${dayLabel(day)}` }
+    return { slot: `${day}/${id}`, userId: id, text: names(list, presentation), username: `${mapped(presentation.contributorNames, id) ?? list[0].user_display_name} · ${dayLabel(day)}` }
   })
 }
 
-/** A post's avatar; Slack takes one, so `url` wins. */
-export interface Icon { url?: string, emoji?: string }
-
-async function senderIcon(id: string, presentation: Presentation, avatarUrl?: (userId: string) => Promise<string | null>): Promise<Icon | undefined> {
+/** A new reply's avatar: the contributor's badged photo, else their avatar emoji (Slack shows one). */
+async function senderIcon(id: string, presentation: Presentation, avatarUrl?: (userId: string) => Promise<string | null>): Promise<Sender> {
   const url = await avatarUrl?.(id)
-  if (url) return { url }
+  if (url) return { iconUrl: url }
   const emoji = mapped(presentation.avatarEmoji, id)
-  return emoji ? { emoji: `:${emoji}:` } : undefined
+  return emoji ? { iconEmoji: `:${emoji}:` } : {}
 }
 
-export interface MessageRecord { ts: string, text: string }
 export interface WeekRecord {
   emoji: AdminEmoji[]
-  op?: MessageRecord
-  days: Record<string, MessageRecord>
   /** Zone its day replies are split by, fixed at creation so a config change never regroups posted days. Absent: UTC. */
   timeZone?: string
 }
 export interface WeekRules { weekStartsOn?: number, timeZone?: string }
+/**
+ * The digest's own state (Durable Object key `digest`): what was added when. Which Slack message shows what is thrds
+ * slot state, one record per thread (`week:<start>`, `leaderboard:<ts>`), stored beside it.
+ */
 export interface DigestState {
+  version: 2
   channel: string
   since: number
   seen: string[]
   weeks: Record<string, WeekRecord>
-  leaderboard?: MessageRecord
-  /** Saved before a new post. Ambiguous failures require inspection, never a blind repost. */
-  pending?: { week: string, day?: string, text: string }
   /** Messages of reposted weeks still to delete, replies before their parent. */
   deleting?: string[]
+}
+/** What `/status` returns and `/bootstrap` takes: the digest, plus every thread's slot state by thread key. */
+export interface DigestStatus extends DigestState {
+  slots: Record<string, SlotState>
 }
 export interface DigestStore {
   get(): Promise<DigestState | undefined>
   put(state: DigestState): Promise<void>
 }
-export interface DigestSlack {
-  post(text: string, threadTs: string | undefined, username: string, icon?: Icon): Promise<string>
-  edit(ts: string, text: string): Promise<void>
-  /** Must succeed if the message is already gone: an interrupted deletion is retried. */
-  remove(ts: string): Promise<void>
+
+export const weekThread = (week: string) => `week:${week}`
+export const leaderboardThread = (ts: string) => `leaderboard:${ts}`
+
+/** The slot record of a message already posted with `text`, so the next sync skips it rather than editing it once. */
+export const postedRecord = (thread: string, slot: string | null, ts: string, text: string): SlotRecord =>
+  ({ ts, hash: msgHash(tagSlot(text, thread, slot)) })
+
+interface LegacyMessage { ts: string, text: string }
+/** Version 1, which kept each message's ts and last-sent text in its week, and a post intent in `pending`. */
+export interface LegacyDigestState {
+  version?: undefined
+  channel: string
+  since: number
+  seen: string[]
+  weeks: Record<string, WeekRecord & { op?: LegacyMessage, days: Record<string, LegacyMessage> }>
+  leaderboard?: LegacyMessage
+  pending?: { week: string, day?: string, text: string }
+  deleting?: string[]
+}
+
+/**
+ * Version 1 state as version 2. Messages keep their ts, and are recorded with the hash of the text they were sent with.
+ * A legacy `pending` post can't be recovered (it carries no slot tag), so it stops the migration, as it stopped runs.
+ */
+export function migrateDigest(legacy: LegacyDigestState): DigestStatus {
+  if (legacy.pending) throw new Error(`Unresolved Slack post for ${legacy.pending.week}/${legacy.pending.day ?? 'OP'}; inspect before retrying`)
+  const { channel, since, seen, deleting } = legacy
+  const status: DigestStatus = { version: 2, channel, since, seen, weeks: {}, ...(deleting?.length ? { deleting } : {}), slots: {} }
+  for (const [key, { emoji, timeZone, op, days }] of Object.entries(legacy.weeks)) {
+    status.weeks[key] = { emoji, ...(timeZone ? { timeZone } : {}) }
+    const thread = weekThread(key)
+    const replies = Object.entries(days).map(([day, m]) => [day, postedRecord(thread, day, m.ts, m.text)])
+    if (op || replies.length) {
+      status.slots[thread] = { channel, ...(op ? { parent: postedRecord(thread, null, op.ts, op.text) } : {}), slots: Object.fromEntries(replies) }
+    }
+  }
+  const { leaderboard } = legacy
+  if (leaderboard) {
+    const thread = leaderboardThread(leaderboard.ts)
+    status.slots[thread] = { channel, parent: postedRecord(thread, null, leaderboard.ts, leaderboard.text), slots: {} }
+  }
+  return status
 }
 
 function fileEmoji(state: DigestState, e: AdminEmoji, { weekStartsOn, timeZone = 'UTC' }: WeekRules): void {
-  const week = state.weeks[weekKey(e.created, weekStartsOn, timeZone)] ??= { emoji: [], days: {}, ...(timeZone === 'UTC' ? {} : { timeZone }) }
+  const week = state.weeks[weekKey(e.created, weekStartsOn, timeZone)] ??= { emoji: [], ...(timeZone === 'UTC' ? {} : { timeZone }) }
   if (!week.emoji.some(old => emojiKey(old) === emojiKey(e))) week.emoji.push(e)
 }
 
 /**
  * Re-file posted weeks' emoji under the current week rules. Slack fixes a message's sender ("Week of …") at post time,
- * so relabeling takes new messages: the old ones are queued in `deleting`, and the next `syncDigest` swaps them.
+ * so relabeling takes new messages: the old ones are queued in `deleting` and their threads dropped, and the next
+ * `syncDigest` swaps them.
  */
-export function refileWeeks(previous: DigestState, keys: string[], rules: WeekRules): DigestState {
-  if (previous.pending) throw new Error('unresolved Slack post; inspect before reposting')
-  const state = structuredClone(previous)
+export function refileWeeks(previous: DigestStatus, keys: string[], rules: WeekRules): DigestStatus {
+  const status = structuredClone(previous)
   const weeks = [...new Set(keys)].sort().map(key => {
-    if (!Object.hasOwn(state.weeks, key)) throw new Error(`no such week: ${key}`)
-    const week = state.weeks[key]
-    delete state.weeks[key]
-    return week
+    if (!Object.hasOwn(status.weeks, key)) throw new Error(`no such week: ${key}`)
+    const thread = status.slots[weekThread(key)]
+    if (thread?.pending) throw new Error(`unresolved Slack post in week ${key}; let a run resolve it before reposting`)
+    const week = status.weeks[key]
+    delete status.weeks[key]
+    delete status.slots[weekThread(key)]
+    return { week, thread }
   })
   if (!weeks.length) throw new Error('no weeks to repost')
-  state.deleting = [...state.deleting ?? [], ...weeks.flatMap(w => [...Object.values(w.days), ...(w.op ? [w.op] : [])].map(m => m.ts))]
-  for (const e of weeks.flatMap(w => w.emoji)) fileEmoji(state, e, rules)
-  return state
+  const messages = ({ parent, slots }: SlotState) => [...Object.values(slots), ...(parent ? [parent] : [])].map(m => m.ts)
+  status.deleting = [...status.deleting ?? [], ...weeks.flatMap(({ thread }) => thread ? messages(thread) : [])]
+  for (const e of weeks.flatMap(w => w.week.emoji)) fileEmoji(status, e, rules)
+  return status
 }
 
 /**
  * Why `next` may not overwrite `existing`, or undefined if it may. A `worker init` ("from now") state can be replaced
- * by a backfill bootstrap only while nothing has been posted, and only if the backfill ends exactly where tracking began.
+ * by a backfill bootstrap only while no week has been posted, and only if the backfill ends exactly where tracking began.
  */
-export function bootstrapConflict(existing: DigestState | undefined, next: DigestState): string | undefined {
+export function bootstrapConflict(existing: DigestStatus | undefined, next: DigestStatus): string | undefined {
   if (!existing) return undefined
-  if (Object.keys(existing.weeks).length) return 'already bootstrapped: weeks already posted'
-  if (existing.pending) return 'already bootstrapped: a post is pending'
-  if (existing.leaderboard) return 'already bootstrapped: leaderboard already posted'
+  if (Object.keys(existing.weeks).length || Object.keys(existing.slots).some(key => key.startsWith('week:'))) return 'already bootstrapped: weeks already posted'
   if (existing.channel !== next.channel) return 'already bootstrapped: different channel'
   if (existing.since !== next.since) return `already bootstrapped: since ${existing.since} != ${next.since}`
   return undefined
 }
 
-/** Caller serializes runs; persist every successful write before the next side effect. */
+export interface DigestOptions extends WeekRules {
+  leaderboardTs?: string
+  presentation?: Presentation
+  /** A contributor's badged photo, for their new `person-day` replies. */
+  avatarUrl?: (userId: string) => Promise<string | null>
+  /** Clock (ms) for slot recovery's time window. */
+  now?: () => number
+}
+
+/**
+ * Bring the channel up to date with `all`. The caller serializes runs: `threads` has no leases. Each week is one thrds
+ * slot thread (OP + day replies): new messages are posted, changed ones edited, and a post interrupted mid-flight is
+ * found by its slot tag and adopted, never sent twice. A message deleted by hand fails the run instead of being replaced.
+ */
 export async function syncDigest(
-  all: AdminEmoji[], store: DigestStore, slack: DigestSlack,
-  options: { leaderboardTs?: string, presentation?: Presentation, avatarUrl?: (userId: string) => Promise<string | null> } & WeekRules = {},
+  all: AdminEmoji[], store: DigestStore, client: SlotClient, threads: SlotStore, options: DigestOptions = {},
 ): Promise<string> {
-  const { leaderboardTs, presentation = {} } = options
+  const { leaderboardTs, presentation = {}, now } = options
   const state = await store.get()
   if (!state) throw new Error('Backfill must be bootstrapped before daily posting')
-  if (state.pending) throw new Error(`Unresolved Slack post for ${state.pending.week}/${state.pending.day ?? 'OP'}; inspect before retrying`)
   while (state.deleting?.length) {
-    await slack.remove(state.deleting[0])
+    try {
+      await client.delete(state.deleting[0], { orphansOk: true })
+    } catch (e) {
+      if (!(e instanceof SlackApiError && e.code === 'message_not_found')) throw e
+    }
     state.deleting.shift()
     if (!state.deleting.length) delete state.deleting
     await store.put(state)
   }
-  let leaderboardUpdated = false
-  if (leaderboardTs) {
-    const text = pinnedLeaderboardPost(all, presentation)
-    if (state.leaderboard?.ts !== leaderboardTs || state.leaderboard.text !== text) {
-      await slack.edit(leaderboardTs, text)
-      state.leaderboard = { ts: leaderboardTs, text }
-      await store.put(state)
-      leaderboardUpdated = true
-    }
-  }
+  // Edit-only: the pinned message was made by hand, so a deleted one fails the run rather than being replaced.
+  const leaderboard = leaderboardTs
+    ? await upsert(client, threads, leaderboardThread(leaderboardTs), pinnedLeaderboardPost(all, presentation), { ts: leaderboardTs, ...(now ? { now } : {}) })
+    : undefined
   const seen = new Set(state.seen)
   const added = all.filter(e => !seen.has(emojiKey(e)) && e.created >= state.since)
   for (const e of added) fileEmoji(state, e, options)
   await store.put(state)
 
-  // Reconcile all stored weeks too: an earlier run may have failed during an edit.
+  // Every stored week, not just new ones: a later replacement or deletion changes how its emoji render.
   const current = new Map(all.map(e => [e.name, emojiKey(e)]))
   for (const [key, week] of Object.entries(state.weeks).sort()) {
     for (const e of week.emoji) {
@@ -164,43 +218,26 @@ export async function syncDigest(
       if (live === emojiKey(e)) delete e.unavailable
       else e.unavailable = live ? 'replaced' : 'deleted'
     }
-    const body = rollupBody(week.emoji, presentation)
-    if (!week.op) {
-      state.pending = { week: key, text: body }
-      await store.put(state)
-      const ts = await slack.post(body, undefined, weekSender(Date.parse(key) / 1000))
-      week.op = { ts, text: body }
-      delete state.pending
-      await store.put(state)
-    } else if (week.op.text !== body) {
-      await slack.edit(week.op.ts, body)
-      week.op.text = body
-      await store.put(state)
-    }
     const dayOf = (e: AdminEmoji) => localDate(e.created, week.timeZone)
-    const days = [...new Set(week.emoji.filter(e => e.created >= state.since).map(dayOf))].sort()
-    for (const day of days) {
-      const emoji = week.emoji.filter(e => dayOf(e) === day && e.created >= state.since)
-      for (const reply of dayReplies(emoji, day, !!week.days[day], presentation)) {
-        const have = week.days[reply.key]
-        if (!have) {
-          const icon = reply.userId ? await senderIcon(reply.userId, presentation, options.avatarUrl) : undefined
-          state.pending = { week: key, day: reply.key, text: reply.text }
-          await store.put(state)
-          const ts = await slack.post(reply.text, week.op.ts, reply.username, icon)
-          week.days[reply.key] = { ts, text: reply.text }
-          delete state.pending
-          await store.put(state)
-        } else if (have.text !== reply.text) {
-          await slack.edit(have.ts, reply.text)
-          have.text = reply.text
-          await store.put(state)
+    const shown = week.emoji.filter(e => e.created >= state.since)
+    const days = [...new Set(shown.map(dayOf))].sort()
+    await syncSlots(client, threads, {
+      key: weekThread(key),
+      // Rendered after crash recovery, so a day whose interrupted post was adopted counts as posted.
+      render: async thread => {
+        const slots: SlotSpec[] = []
+        for (const day of days) {
+          for (const { slot, text, username, userId } of dayReplies(shown.filter(e => dayOf(e) === day), day, !!thread.slots[day], presentation)) {
+            const icon = userId && !thread.slots[slot] ? await senderIcon(userId, presentation, options.avatarUrl) : {}
+            slots.push({ slot, msg: { text, username, ...icon } })
+          }
         }
-      }
-    }
+        return { parent: { text: rollupBody(week.emoji, presentation), username: weekSender(Date.parse(key) / 1000) }, slots }
+      },
+    }, { onGone: 'throw', ...(now ? { now } : {}) })
   }
   state.seen = [...new Set([...state.seen, ...all.map(emojiKey)])]
   await store.put(state)
   const result = added.length ? `posted ${added.length} new emoji in weekly threads` : 'no new emoji'
-  return leaderboardUpdated ? `updated leaderboard; ${result}` : result
+  return leaderboard?.action === 'EDIT' ? `updated leaderboard; ${result}` : result
 }

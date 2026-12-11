@@ -1,5 +1,5 @@
 import { hasScope, type Gate } from '@open-athena/auth'
-import { localDate, type DigestState } from '../../src/rollup'
+import { localDate, weekThread, type DigestStatus } from '../../src/rollup'
 import type { SiteData } from '../src/types'
 import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows } from '../../src/usage'
 import { status as collectorStatus } from '../../src/collector'
@@ -47,15 +47,18 @@ export async function dataset(env: SiteEnv): Promise<SiteData> {
   if (!env.BOT || !env.TRIGGER_KEY) throw new Error('feed service not configured')
   const response = await env.BOT.fetch('https://bot/status', { headers: { Authorization: `Bearer ${env.TRIGGER_KEY}` } })
   if (!response.ok) throw new Error('feed unavailable')
-  const state: DigestState | null = await response.json()
+  const state: DigestStatus | null = await response.json()
   if (!state) throw new Error('feed not initialized')
-  const weeks = Object.entries(state.weeks).sort(([a], [b]) => b.localeCompare(a)).map(([date, week]) => ({
-    date, ts: week.op?.ts, emoji: week.emoji,
-    days: Object.entries(week.days).sort(([a], [b]) => b.localeCompare(a)).map(([key, day]) => {
-      const [date, user] = key.split('/')
-      return { date, ts: day.ts, emoji: week.emoji.filter(e => localDate(e.created, week.timeZone) === date && (!user || e.user_id === user)) }
-    }),
-  }))
+  const weeks = Object.entries(state.weeks).sort(([a], [b]) => b.localeCompare(a)).map(([date, week]) => {
+    const thread = state.slots[weekThread(date)]
+    return {
+      date, ts: thread?.parent?.ts, emoji: week.emoji,
+      days: Object.entries(thread?.slots ?? {}).sort(([a], [b]) => b.localeCompare(a)).map(([key, day]) => {
+        const [date, user] = key.split('/')
+        return { date, ts: day.ts, emoji: week.emoji.filter(e => localDate(e.created, week.timeZone) === date && (!user || e.user_id === user)) }
+      }),
+    }
+  })
   const { catalog, latest } = await latestCatalog(env)
   return { teamDomain: env.TEAM_DOMAIN, channel: state.channel, presentation: JSON.parse(env.PRESENTATION ?? '{}'),
     weeks, catalog, observedAt: latest?.slice('snapshots/'.length) ?? null }

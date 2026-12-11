@@ -6,7 +6,7 @@ import { loadCreds, loadSetting } from './creds'
 import { loadWorkspace } from './workspace'
 import { adminList } from '../src/session'
 import { leaderboardPost } from '../src/formats'
-import { DigestState, emojiKey, localDate, rollupBody, weekKey, weekSender } from '../src/rollup'
+import { DigestStatus, emojiKey, localDate, postedRecord, rollupBody, weekKey, weekSender, weekThread } from '../src/rollup'
 import { AdminEmoji } from '../src/types'
 
 const { values } = parseArgs({ options: {
@@ -58,12 +58,14 @@ if (values.prepare || values.bootstrap) {
     const session = parse(readFileSync(values.bootstrap!, 'utf8'))
     const channel = workspace.channel
     if (!channel || session.prod_channel !== channel) throw new Error('thrds production channel does not match workspace channel')
-    const state: DigestState = { channel, since: snapshot.until, seen: snapshot.emoji.map(emojiKey), weeks: {} }
+    const state: DigestStatus = { version: 2, channel, since: snapshot.until, seen: snapshot.emoji.map(emojiKey), weeks: {}, slots: {} }
     for (const w of weeks) {
       const entry = session.threads[`week-${w.key}`]
       const posted = entry?.remotes?.prod
       if (entry?.state !== 'posted' || posted?.channel !== channel || typeof posted.ts !== 'string') throw new Error(`week ${w.key} not posted to production`)
-      state.weeks[w.key] = { emoji: w.emoji, days: {}, ...(workspace.timeZone === 'UTC' ? {} : { timeZone: workspace.timeZone }), op: { ts: posted.ts, text: rollupBody(w.emoji, workspace.presentation) } }
+      state.weeks[w.key] = { emoji: w.emoji, ...(workspace.timeZone === 'UTC' ? {} : { timeZone: workspace.timeZone }) }
+      const thread = weekThread(w.key)
+      state.slots[thread] = { channel, parent: postedRecord(thread, null, posted.ts, rollupBody(w.emoji, workspace.presentation)), slots: {} }
     }
     const key = loadSetting('TRIGGER_KEY', workspace.name)
     const response = await fetch(`${workspace.workerUrl}/bootstrap`, {

@@ -1,61 +1,61 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
+import { memoryStore, msgHash, tagSlot } from '@open-athena/thrds'
+import { fakeChannel, timeoutError, type Call, type FakeMessage, type Reply } from '@open-athena/thrds/testing'
+import { CLIENT_OPTIONS } from '../src/bot'
 import { dailyPost, leaderboardPost, pinnedLeaderboardPost } from '../src/formats'
 import { AdminEmoji } from '../src/types'
-import { DigestState, DigestSlack, bootstrapConflict, emojiKey, isoDate, refileWeeks, rollupBody, syncDigest, weekKey, weekSender, weekStart } from '../src/rollup'
+import {
+  DigestOptions, DigestState, DigestStatus, LegacyDigestState, bootstrapConflict, emojiKey, isoDate, migrateDigest, postedRecord,
+  refileWeeks, rollupBody, syncDigest, weekKey, weekSender, weekStart, weekThread,
+} from '../src/rollup'
 
 const time = (date: string) => Date.parse(date) / 1000
 function emoji(name: string, date: string, user = 'Alice', alias = false): AdminEmoji {
   return { name, created: time(date), user_display_name: user, user_id: `U-${user}`, is_alias: alias ? 1 : 0,
     alias_for: alias ? 'one' : '', url: 'https://example.org/emoji.png', team_id: 'T', can_delete: false, synonyms: [] }
 }
-function harness(initial: DigestState | undefined) {
-  let saved = structuredClone(initial)
-  const calls: unknown[][] = []
-  const slack: DigestSlack = {
-    post: async (body, thread, sender) => { calls.push(['post', body, thread, sender]); return `ts-${calls.length}` },
-    edit: async (ts, body) => { calls.push(['edit', ts, body]) },
-    remove: async ts => { calls.push(['remove', ts]) },
+/** The n-th message the fake channel posts. */
+const ts = (n: number) => `${100 + n}.000000`
+/** A week thread's slot record for a message posted as `text`. */
+const rec = (week: string, slot: string | null, ts: string, text: string) => postedRecord(weekThread(week), slot, ts, text)
+
+/**
+ * The digest over a fake Slack channel (`C`). `writes()` lists its Slack writes: `post` (text, thread, sender), `edit`
+ * (ts, text) and `remove` (ts); `fail` intercepts calls.
+ */
+function harness(initial: DigestStatus | undefined, messages: FakeMessage[] = []) {
+  let saved: DigestState | undefined
+  let threads = memoryStore()
+  const load = (status: DigestStatus) => {
+    const { slots, ...state } = structuredClone(status)
+    saved = state
+    threads = memoryStore(slots)
   }
-  return { calls, slack, store: {
-    get: async () => structuredClone(saved),
-    put: async (state: DigestState) => { saved = structuredClone(state) },
-  }, state: () => structuredClone(saved)! }
+  if (initial) load(initial)
+  let fail: ((call: Call) => Reply | undefined) | undefined
+  const slack = fakeChannel({ messages, intercept: call => fail?.(call), clientOptions: { ...CLIENT_OPTIONS, channel: 'C' } })
+  const store = { get: async () => structuredClone(saved), put: async (state: DigestState) => { saved = structuredClone(state) } }
+  return {
+    slack, load,
+    fail: (f?: (call: Call) => Reply | undefined) => { fail = f },
+    sync: (all: AdminEmoji[], options: DigestOptions = {}) => syncDigest(all, store, slack.client, threads, { now: () => 100_000, ...options }),
+    writes: () => slack.calls.flatMap(({ method, body }) =>
+      method === 'chat.postMessage' ? [['post', body.text, body.thread_ts, body.username]]
+        : method === 'chat.update' ? [['edit', body.ts, body.text]]
+          : method === 'chat.delete' ? [['remove', body.ts]] : []),
+    /** New posts: text, thread, sender name and icon. */
+    posts: () => slack.calls.filter(c => c.method === 'chat.postMessage').map(({ body: { text, thread_ts, username, icon_url, icon_emoji } }) =>
+      [text, thread_ts, username, { ...(icon_url ? { icon_url } : {}), ...(icon_emoji ? { icon_emoji } : {}) }]),
+    reset: () => { slack.calls.length = 0 },
+    state: () => structuredClone(saved)!,
+    status: (): DigestStatus => ({ ...structuredClone(saved)!, slots: threads.dump() }),
+  }
 }
-const empty = (): DigestState => ({ channel: 'C', since: time('2026-10-09'), seen: [], weeks: {} })
-
-test('cross-day replacements stay visual in the old reply and occur once in the weekly OP', async () => {
-  const h = harness(empty())
-  const old = emoji('portrait', '2026-10-09T10:00:00Z')
-  const arrow = emoji('arrow', '2026-10-09T10:00:01Z')
-  await syncDigest([old, arrow], h.store, h.slack)
-  h.calls.length = 0
-  const replacement = emoji('portrait', '2026-10-11T10:00:00Z')
-  await syncDigest([arrow, replacement], h.store, h.slack)
-  assert.deepEqual(h.calls, [
-    ['edit', 'ts-1', '*2 emoji added*\n\n• Alice — :arrow: :portrait:'],
-    ['post', '*1 emoji added*\n\n• Alice — :portrait:', 'ts-1', '2026-10-11'],
-  ])
-  assert.equal(h.state().weeks['2026-10-09'].days['2026-10-09'].text, '*2 emoji added*\n\n• Alice — :portrait: :arrow:')
-  assert.equal(h.state().weeks['2026-10-09'].emoji.length, 3)
-})
-
-test('replacement and deletion reconcile old messages without losing upload history', async () => {
-  const h = harness(empty())
-  const old = emoji('one', '2026-10-09T10:00:00Z')
-  const gone = emoji('gone', '2026-10-09T10:00:00Z')
-  await syncDigest([old, gone], h.store, h.slack)
-  h.calls.length = 0
-  const replacement = emoji('one', '2026-10-09T11:00:00Z')
-  await syncDigest([replacement], h.store, h.slack)
-  const body = '*1 emoji added*\n\n• Alice — :one:'
-  assert.deepEqual(h.calls, [['edit', 'ts-1', body], ['edit', 'ts-2', body]])
-  assert.deepEqual(h.state().weeks['2026-10-09'].emoji.map(e => [e.name, e.unavailable ?? null]),
-    [['one', 'replaced'], ['gone', 'deleted'], ['one', null]])
-  h.calls.length = 0
-  await syncDigest([replacement], h.store, h.slack)
-  assert.deepEqual(h.calls, [])
-})
+const empty = (): DigestStatus => ({ version: 2, channel: 'C', since: time('2026-10-09'), seen: [], weeks: {}, slots: {} })
+const LEADERBOARD = '\n\nCounts include aliases and currently existing emoji.'
+/** Slack's own refusal, which a write never survives. */
+const refuse = (method: string, error: string) => (call: Call): Reply | undefined => call.method === method ? { body: { ok: false, error } } : undefined
 
 test('Friday UTC boundaries, including exact midnight', () => {
   assert.deepEqual(['2026-10-08T23:59:59Z', '2026-10-09T00:00:00Z', '2026-10-15T23:59:59Z', '2026-10-16T00:00:00Z']
@@ -72,60 +72,6 @@ test('Monday New York boundaries, across both DST changes', () => {
   ].map(key), ['2026-12-07', '2026-12-14', '2026-10-26', '2026-10-26', '2026-11-02', '2026-03-02', '2026-03-09'])
 })
 
-test('new rules leave posted UTC weeks alone and split new weeks by local day', async () => {
-  const h = harness(empty())
-  const old = emoji('old', '2026-10-10T01:00:00Z') // Oct 9 in New York
-  await syncDigest([old], h.store, h.slack)
-  h.calls.length = 0
-  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
-  await syncDigest([old], h.store, h.slack, rules)
-  assert.deepEqual(h.calls, [])
-  const late = emoji('late', '2026-10-13T01:00:00Z') // Monday evening, Oct 12 in New York
-  await syncDigest([old, late], h.store, h.slack, rules)
-  const body = '*1 emoji added*\n\n• Alice — :late:'
-  assert.deepEqual(h.calls, [['post', body, undefined, 'Week of October 12'], ['post', body, 'ts-1', '2026-10-12']])
-})
-
-test('reposting weeks refiles them under new rules, and an interrupted swap resumes without duplicates', async () => {
-  const h = harness(empty())
-  const a = emoji('a', '2026-10-12T15:00:00Z')
-  const b = emoji('b', '2026-10-16T01:00:00Z', 'Bob') // Friday in UTC, Thursday evening in New York
-  const other = emoji('other', '2026-10-24T12:00:00Z')
-  const all = [a, b, other]
-  await syncDigest(all, h.store, h.slack)
-  assert.deepEqual(h.calls.map(([, , thread, sender]) => [thread, sender]), [
-    [undefined, 'Week of October 9'], ['ts-1', '2026-10-12'],
-    [undefined, 'Week of October 16'], ['ts-3', '2026-10-16'],
-    [undefined, 'Week of October 23'], ['ts-5', '2026-10-24'],
-  ])
-  const before = h.state()
-  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
-  assert.throws(() => refileWeeks(before, ['2026-10-12'], rules), { message: 'no such week: 2026-10-12' })
-  assert.throws(() => refileWeeks({ ...before, pending: { week: '2026-10-09', text: '' } }, ['2026-10-09'], rules),
-    { message: 'unresolved Slack post; inspect before reposting' })
-
-  await h.store.put(refileWeeks(before, ['2026-10-16', '2026-10-09'], rules))
-  assert.deepEqual(h.state().deleting, ['ts-2', 'ts-1', 'ts-4', 'ts-3'])
-  h.calls.length = 0
-  let removals = 0
-  const flaky = { ...h.slack, remove: async (ts: string) => { if (++removals === 3) throw new Error('network'); await h.slack.remove(ts) } }
-  await assert.rejects(syncDigest(all, h.store, flaky, rules), { message: 'network' })
-  assert.deepEqual(h.state().deleting, ['ts-4', 'ts-3'])
-  await syncDigest(all, h.store, h.slack, rules)
-  assert.deepEqual(h.calls, [
-    ['remove', 'ts-2'], ['remove', 'ts-1'], ['remove', 'ts-4'], ['remove', 'ts-3'],
-    ['post', '*2 emoji added*\n\n• Alice — :a:\n• Bob — :b:', undefined, 'Week of October 12'],
-    ['post', '*1 emoji added*\n\n• Alice — :a:', 'ts-5', '2026-10-12'],
-    ['post', '*1 emoji added*\n\n• Bob — :b:', 'ts-5', '2026-10-15'],
-  ])
-  assert.deepEqual(Object.keys(h.state().weeks).sort(), ['2026-10-12', '2026-10-23'])
-  assert.deepEqual(h.state().weeks['2026-10-23'], before.weeks['2026-10-23'])
-  assert.equal(h.state().deleting, undefined)
-  h.calls.length = 0
-  await syncDigest(all, h.store, h.slack, rules)
-  assert.deepEqual(h.calls, [])
-})
-
 test('plain names, contributor counts, aliases, and stable chronological order', () => {
   const rows = [emoji('two', '2026-10-10', 'Bob', true), emoji('one', '2026-10-09', 'Alice')]
   assert.equal(rollupBody(rows), '*2 emoji added* (1 alias)\n\n• Alice — :one:\n• Bob — :two:')
@@ -139,103 +85,6 @@ test('display names cannot inject user or broadcast mentions', () => {
     '*1 emoji added*\n\n• &lt;@U1&gt; &amp; &lt;!here&gt; — :one:')
 })
 
-test('new OP and daily reply, then a byte-identical no-op rerun', async () => {
-  const h = harness(empty())
-  const one = emoji('one', '2026-10-09T10:00:00Z')
-  assert.equal(await syncDigest([one], h.store, h.slack), 'posted 1 new emoji in weekly threads')
-  assert.deepEqual(h.calls, [
-    ['post', '*1 emoji added*\n\n• Alice — :one:', undefined, 'Week of October 9'],
-    ['post', '*1 emoji added*\n\n• Alice — :one:', 'ts-1', '2026-10-09'],
-  ])
-  const state = h.state()
-  h.calls.length = 0
-  assert.equal(await syncDigest([one], h.store, h.slack), 'no new emoji')
-  assert.deepEqual(h.calls, [])
-  assert.deepEqual(h.state(), state)
-})
-
-test('same-second additions edit existing OP and day without duplicating posts', async () => {
-  const h = harness(empty())
-  const a = emoji('one', '2026-10-09T10:00:00Z')
-  const b = emoji('two', '2026-10-09T10:00:00Z')
-  await syncDigest([a], h.store, h.slack)
-  h.calls.length = 0
-  await syncDigest([a, b], h.store, h.slack)
-  const body = '*2 emoji added*\n\n• Alice — :one: :two:'
-  assert.deepEqual(h.calls, [['edit', 'ts-1', body], ['edit', 'ts-2', body]])
-})
-
-test('next day adds a reply; next week adds a new root', async () => {
-  const h = harness(empty())
-  const a = emoji('one', '2026-10-09')
-  const b = emoji('two', '2026-10-10')
-  const c = emoji('three', '2026-10-16')
-  await syncDigest([a], h.store, h.slack)
-  h.calls.length = 0
-  await syncDigest([a, b, c], h.store, h.slack)
-  assert.deepEqual(h.calls, [
-    ['edit', 'ts-1', '*2 emoji added*\n\n• Alice — :one: :two:'],
-    ['post', '*1 emoji added*\n\n• Alice — :two:', 'ts-1', '2026-10-10'],
-    ['post', '*1 emoji added*\n\n• Alice — :three:', undefined, 'Week of October 16'],
-    ['post', '*1 emoji added*\n\n• Alice — :three:', 'ts-3', '2026-10-16'],
-  ])
-})
-
-test('backfill adoption has no old daily replies or duplicated roots', async () => {
-  const one = emoji('one', '2026-10-09')
-  const state = empty()
-  state.since = time('2026-10-10')
-  state.seen = [emojiKey(one)]
-  state.weeks['2026-10-09'] = { emoji: [one], op: { ts: 'backfill-op', text: rollupBody([one]) }, days: {} }
-  const h = harness(state)
-  assert.equal(await syncDigest([one], h.store, h.slack), 'no new emoji')
-  assert.deepEqual(h.calls, [])
-  assert.deepEqual(h.state(), state)
-})
-
-test('deleted emoji remain in captured history', async () => {
-  const h = harness(empty())
-  await syncDigest([emoji('one', '2026-10-09')], h.store, h.slack)
-  const before = h.state()
-  h.calls.length = 0
-  await syncDigest([], h.store, h.slack)
-  const body = '*0 emoji added*'
-  assert.deepEqual(h.calls, [['edit', 'ts-1', body], ['edit', 'ts-2', body]])
-  before.weeks['2026-10-09'].emoji[0].unavailable = 'deleted'
-  before.weeks['2026-10-09'].op!.text = body
-  before.weeks['2026-10-09'].days['2026-10-09'].text = body
-  assert.deepEqual(h.state(), before)
-})
-
-test('edit failure retries the edit without reposting the saved OP', async () => {
-  const h = harness(empty())
-  const a = emoji('one', '2026-10-09')
-  const b = emoji('two', '2026-10-10')
-  await syncDigest([a], h.store, h.slack)
-  await assert.rejects(syncDigest([a, b], h.store, { ...h.slack, edit: async () => { throw new Error('offline') } }), { message: 'offline' })
-  h.calls.length = 0
-  await syncDigest([a, b], h.store, h.slack)
-  assert.deepEqual(h.calls, [
-    ['edit', 'ts-1', '*2 emoji added*\n\n• Alice — :one: :two:'],
-    ['post', '*1 emoji added*\n\n• Alice — :two:', 'ts-1', '2026-10-10'],
-  ])
-})
-
-test('uncertain new post is recorded and blocks automatic duplication', async () => {
-  const h = harness(empty())
-  const rows = [emoji('one', '2026-10-09')]
-  await assert.rejects(syncDigest(rows, h.store, { ...h.slack, post: async () => { throw new Error('connection lost') } }), { message: 'connection lost' })
-  assert.deepEqual(h.state().pending, { week: '2026-10-09', text: '*1 emoji added*\n\n• Alice — :one:' })
-  await assert.rejects(syncDigest(rows, h.store, h.slack), { message: 'Unresolved Slack post for 2026-10-09/OP; inspect before retrying' })
-  assert.deepEqual(h.calls, [])
-})
-
-test('unbootstrapped channel fails closed', async () => {
-  const h = harness(undefined)
-  await assert.rejects(syncDigest([], h.store, h.slack), { message: 'Backfill must be bootstrapped before daily posting' })
-  assert.deepEqual(h.calls, [])
-})
-
 test('pinned leaderboard uses count-sorted avatar rows without list numbers or mentions', () => {
   const rows = [
     { ...emoji('one', '2026-10-09', 'Alice Example'), user_id: 'UALICE' },
@@ -245,67 +94,361 @@ test('pinned leaderboard uses count-sorted avatar rows without list numbers or m
   assert.equal(pinnedLeaderboardPost(rows, { avatarEmoji: { UALICE: 'alice' }, contributorNames: { UALICE: 'Alice' } }), '*3 custom emoji* all-time, from 2 people\n:alice: Alice — 2\n&lt;@U1&gt; — 1\n\nCounts include aliases and currently existing emoji.')
 })
 
+test('cross-day replacements stay visual in the old reply and occur once in the weekly OP', async () => {
+  const h = harness(empty())
+  const old = emoji('portrait', '2026-10-09T10:00:00Z')
+  const arrow = emoji('arrow', '2026-10-09T10:00:01Z')
+  await h.sync([old, arrow])
+  h.reset()
+  const replacement = emoji('portrait', '2026-10-11T10:00:00Z')
+  await h.sync([arrow, replacement])
+  assert.deepEqual(h.writes(), [
+    ['edit', ts(1), '*2 emoji added*\n\n• Alice — :arrow: :portrait:'],
+    ['post', '*1 emoji added*\n\n• Alice — :portrait:', ts(1), '2026-10-11'],
+  ])
+  assert.deepEqual(h.status().slots[weekThread('2026-10-09')].slots['2026-10-09'], rec('2026-10-09', '2026-10-09', ts(2), '*2 emoji added*\n\n• Alice — :portrait: :arrow:'))
+  assert.equal(h.state().weeks['2026-10-09'].emoji.length, 3)
+})
+
+test('replacement and deletion reconcile old messages without losing upload history', async () => {
+  const h = harness(empty())
+  const old = emoji('one', '2026-10-09T10:00:00Z')
+  const gone = emoji('gone', '2026-10-09T10:00:00Z')
+  await h.sync([old, gone])
+  h.reset()
+  const replacement = emoji('one', '2026-10-09T11:00:00Z')
+  await h.sync([replacement])
+  const body = '*1 emoji added*\n\n• Alice — :one:'
+  assert.deepEqual(h.writes(), [['edit', ts(1), body], ['edit', ts(2), body]])
+  assert.deepEqual(h.state().weeks['2026-10-09'].emoji.map(e => [e.name, e.unavailable ?? null]),
+    [['one', 'replaced'], ['gone', 'deleted'], ['one', null]])
+  h.reset()
+  await h.sync([replacement])
+  assert.deepEqual(h.slack.calls, [])
+})
+
+test('new rules leave posted UTC weeks alone and split new weeks by local day', async () => {
+  const h = harness(empty())
+  const old = emoji('old', '2026-10-10T01:00:00Z') // Oct 9 in New York
+  await h.sync([old])
+  h.reset()
+  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
+  await h.sync([old], rules)
+  assert.deepEqual(h.slack.calls, [])
+  const late = emoji('late', '2026-10-13T01:00:00Z') // Monday evening, Oct 12 in New York
+  await h.sync([old, late], rules)
+  const body = '*1 emoji added*\n\n• Alice — :late:'
+  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 12'], ['post', body, ts(3), '2026-10-12']])
+})
+
+test('reposting weeks refiles them under new rules, and an interrupted swap resumes without duplicates', async () => {
+  const h = harness(empty())
+  const a = emoji('a', '2026-10-12T15:00:00Z')
+  const b = emoji('b', '2026-10-16T01:00:00Z', 'Bob') // Friday in UTC, Thursday evening in New York
+  const other = emoji('other', '2026-10-24T12:00:00Z')
+  const all = [a, b, other]
+  await h.sync(all)
+  assert.deepEqual(h.writes().map(([, , thread, sender]) => [thread, sender]), [
+    [undefined, 'Week of October 9'], [ts(1), '2026-10-12'],
+    [undefined, 'Week of October 16'], [ts(3), '2026-10-16'],
+    [undefined, 'Week of October 23'], [ts(5), '2026-10-24'],
+  ])
+  const before = h.status()
+  const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
+  assert.throws(() => refileWeeks(before, ['2026-10-12'], rules), { message: 'no such week: 2026-10-12' })
+  const interrupted = structuredClone(before)
+  interrupted.slots[weekThread('2026-10-09')].pending = { slot: null, hash: '', at: 0 }
+  assert.throws(() => refileWeeks(interrupted, ['2026-10-09'], rules),
+    { message: 'unresolved Slack post in week 2026-10-09; let a run resolve it before reposting' })
+
+  h.load(refileWeeks(before, ['2026-10-16', '2026-10-09'], rules))
+  assert.deepEqual(h.state().deleting, [ts(2), ts(1), ts(4), ts(3)])
+  assert.deepEqual(Object.keys(h.status().slots), [weekThread('2026-10-23')])
+  h.reset()
+  let removals = 0
+  h.fail(call => call.method === 'chat.delete' && ++removals === 3 ? { body: { ok: false, error: 'internal_error' } } : undefined)
+  await assert.rejects(h.sync(all, rules), { message: 'chat.delete: internal_error' })
+  assert.deepEqual(h.state().deleting, [ts(4), ts(3)])
+  h.fail()
+  h.reset()
+  await h.sync(all, rules)
+  assert.deepEqual(h.writes(), [
+    ['remove', ts(4)], ['remove', ts(3)],
+    ['post', '*2 emoji added*\n\n• Alice — :a:\n• Bob — :b:', undefined, 'Week of October 12'],
+    ['post', '*1 emoji added*\n\n• Alice — :a:', ts(7), '2026-10-12'],
+    ['post', '*1 emoji added*\n\n• Bob — :b:', ts(7), '2026-10-15'],
+  ])
+  assert.deepEqual(Object.keys(h.state().weeks).sort(), ['2026-10-12', '2026-10-23'])
+  assert.deepEqual(h.state().weeks['2026-10-23'], before.weeks['2026-10-23'])
+  assert.deepEqual(h.status().slots[weekThread('2026-10-23')], before.slots[weekThread('2026-10-23')])
+  assert.equal(h.state().deleting, undefined)
+  h.reset()
+  await h.sync(all, rules)
+  assert.deepEqual(h.slack.calls, [])
+})
+
+test('new OP and daily reply, then a quiet rerun makes no Slack calls and changes nothing', async () => {
+  const h = harness(empty())
+  const one = emoji('one', '2026-10-09T10:00:00Z')
+  assert.equal(await h.sync([one]), 'posted 1 new emoji in weekly threads')
+  assert.deepEqual(h.writes(), [
+    ['post', '*1 emoji added*\n\n• Alice — :one:', undefined, 'Week of October 9'],
+    ['post', '*1 emoji added*\n\n• Alice — :one:', ts(1), '2026-10-09'],
+  ])
+  const status = h.status()
+  h.reset()
+  assert.equal(await h.sync([one]), 'no new emoji')
+  assert.deepEqual(h.slack.calls, [])
+  assert.deepEqual(h.status(), status)
+})
+
+test('posts carry their thread and slot in metadata, so an interrupted run can find them', async () => {
+  const h = harness(empty())
+  await h.sync([emoji('one', '2026-10-09T10:00:00Z')])
+  const body = '*1 emoji added*\n\n• Alice — :one:'
+  const thread = weekThread('2026-10-09')
+  assert.deepEqual(h.slack.calls.filter(c => c.method === 'chat.postMessage').map(c => c.body.metadata), [
+    { event_type: 'thrds_slot', event_payload: { thrds_key: thread, thrds_slot: '', thrds_hash: msgHash(tagSlot(body, thread, null)) } },
+    { event_type: 'thrds_slot', event_payload: { thrds_key: thread, thrds_slot: '2026-10-09', thrds_hash: msgHash(tagSlot(body, thread, '2026-10-09')) } },
+  ])
+})
+
+test('same-second additions edit existing OP and day without duplicating posts', async () => {
+  const h = harness(empty())
+  const a = emoji('one', '2026-10-09T10:00:00Z')
+  const b = emoji('two', '2026-10-09T10:00:00Z')
+  await h.sync([a])
+  h.reset()
+  await h.sync([a, b])
+  const body = '*2 emoji added*\n\n• Alice — :one: :two:'
+  assert.deepEqual(h.writes(), [['edit', ts(1), body], ['edit', ts(2), body]])
+})
+
+test('next day adds a reply; next week adds a new root', async () => {
+  const h = harness(empty())
+  const a = emoji('one', '2026-10-09')
+  const b = emoji('two', '2026-10-10')
+  const c = emoji('three', '2026-10-16')
+  await h.sync([a])
+  h.reset()
+  await h.sync([a, b, c])
+  assert.deepEqual(h.writes(), [
+    ['edit', ts(1), '*2 emoji added*\n\n• Alice — :one: :two:'],
+    ['post', '*1 emoji added*\n\n• Alice — :two:', ts(1), '2026-10-10'],
+    ['post', '*1 emoji added*\n\n• Alice — :three:', undefined, 'Week of October 16'],
+    ['post', '*1 emoji added*\n\n• Alice — :three:', ts(4), '2026-10-16'],
+  ])
+})
+
+test('backfill adoption has no old daily replies or duplicated roots', async () => {
+  const one = emoji('one', '2026-10-09')
+  const status = empty()
+  status.since = time('2026-10-10')
+  status.seen = [emojiKey(one)]
+  status.weeks['2026-10-09'] = { emoji: [one] }
+  status.slots[weekThread('2026-10-09')] = { channel: 'C', parent: rec('2026-10-09', null, 'backfill-op', rollupBody([one])), slots: {} }
+  const h = harness(status)
+  assert.equal(await h.sync([one]), 'no new emoji')
+  assert.deepEqual(h.slack.calls, [])
+  assert.deepEqual(h.status(), status)
+})
+
+test('deleted emoji remain in captured history', async () => {
+  const h = harness(empty())
+  await h.sync([emoji('one', '2026-10-09')])
+  const before = h.status()
+  h.reset()
+  await h.sync([])
+  const body = '*0 emoji added*'
+  assert.deepEqual(h.writes(), [['edit', ts(1), body], ['edit', ts(2), body]])
+  before.weeks['2026-10-09'].emoji[0].unavailable = 'deleted'
+  before.slots[weekThread('2026-10-09')] = { channel: 'C', parent: rec('2026-10-09', null, ts(1), body), slots: { '2026-10-09': rec('2026-10-09', '2026-10-09', ts(2), body) } }
+  assert.deepEqual(h.status(), before)
+})
+
+test('edit failure retries the edit without reposting the saved OP', async () => {
+  const h = harness(empty())
+  const a = emoji('one', '2026-10-09')
+  const b = emoji('two', '2026-10-10')
+  await h.sync([a])
+  h.fail(refuse('chat.update', 'internal_error'))
+  await assert.rejects(h.sync([a, b]), { message: 'chat.update: internal_error' })
+  h.fail()
+  h.reset()
+  await h.sync([a, b])
+  assert.deepEqual(h.writes(), [
+    ['edit', ts(1), '*2 emoji added*\n\n• Alice — :one: :two:'],
+    ['post', '*1 emoji added*\n\n• Alice — :two:', ts(1), '2026-10-10'],
+  ])
+})
+
+test('a week OP deleted by hand fails the run rather than being reposted out of order', async () => {
+  const h = harness(empty())
+  const a = emoji('one', '2026-10-09')
+  await h.sync([a])
+  h.slack.messages.splice(h.slack.messages.findIndex(m => m.ts === ts(1)), 1)
+  h.reset()
+  await assert.rejects(h.sync([a, emoji('two', '2026-10-10')]), { message: 'chat.update: message_not_found' })
+  assert.deepEqual(h.posts(), [])
+})
+
+test('a post that landed before its run failed is found and adopted, not sent twice', async () => {
+  const h = harness(empty())
+  const rows = [emoji('one', '2026-10-09')]
+  const body = '*1 emoji added*\n\n• Alice — :one:'
+  const thread = weekThread('2026-10-09')
+  h.fail(call => {
+    if (call.method !== 'chat.postMessage') return undefined
+    h.fail()
+    ;(h.slack.routes['chat.postMessage'] as (call: Call) => Reply)(call)
+    throw timeoutError()
+  })
+  await assert.rejects(h.sync(rows), { message: 'chat.postMessage: timeout' })
+  assert.deepEqual(h.status().slots[thread], { channel: 'C', slots: {}, pending: { slot: null, hash: msgHash(tagSlot(body, thread, null)), at: 100 } })
+  h.reset()
+  await h.sync(rows)
+  assert.deepEqual(h.slack.calls.map(c => c.method), ['auth.test', 'conversations.history', 'chat.postMessage'])
+  assert.deepEqual(h.writes(), [['post', body, ts(1), '2026-10-09']])
+  assert.deepEqual(h.status().slots[thread], { channel: 'C', parent: rec('2026-10-09', null, ts(1), body), slots: { '2026-10-09': rec('2026-10-09', '2026-10-09', ts(2), body) } })
+})
+
+test('a post that never landed is sent once more', async () => {
+  const h = harness(empty())
+  const rows = [emoji('one', '2026-10-09')]
+  const body = '*1 emoji added*\n\n• Alice — :one:'
+  h.fail(call => {
+    if (call.method !== 'chat.postMessage') return undefined
+    h.fail()
+    throw timeoutError()
+  })
+  await assert.rejects(h.sync(rows), { message: 'chat.postMessage: timeout' })
+  h.reset()
+  await h.sync(rows)
+  assert.deepEqual(h.slack.calls.map(c => c.method), ['auth.test', 'conversations.history', 'chat.postMessage', 'chat.postMessage'])
+  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 9'], ['post', body, ts(1), '2026-10-09']])
+})
+
+test('a day reply adopted after a crash stays one reply when `person-day` is on', async () => {
+  const one = emoji('one', '2026-10-09T10:00:00Z')
+  const body = rollupBody([one])
+  const thread = weekThread('2026-10-09')
+  const status = { ...empty(), seen: [emojiKey(one)], weeks: { '2026-10-09': { emoji: [one] } } }
+  status.slots[thread] = { channel: 'C', parent: rec('2026-10-09', null, ts(1), body), slots: {},
+    pending: { slot: '2026-10-09', hash: msgHash(tagSlot(body, thread, '2026-10-09')), at: 100 } }
+  const h = harness(status, [
+    { ts: ts(1), text: body, bot_id: 'B_BOT' },
+    { ts: ts(2), text: body, bot_id: 'B_BOT', thread_ts: ts(1), metadata: { event_type: 'thrds_slot', event_payload: { thrds_key: thread, thrds_slot: '2026-10-09' } } },
+  ])
+  await h.sync([one], { presentation: { threadReplies: 'person-day' } })
+  assert.deepEqual(h.writes(), [])
+  assert.deepEqual(h.status().slots[thread], { channel: 'C', parent: rec('2026-10-09', null, ts(1), body), slots: { '2026-10-09': rec('2026-10-09', '2026-10-09', ts(2), body) } })
+})
+
+test('version 1 state migrates to slot records that the next run skips', async () => {
+  const one = emoji('one', '2026-10-09T10:00:00Z')
+  const two = emoji('two', '2026-10-10T10:00:00Z', 'Bob')
+  const presentation = { threadReplies: 'person-day' as const }
+  const body = rollupBody([one, two], presentation)
+  const day = rollupBody([one], presentation)
+  const pinned = pinnedLeaderboardPost([one, two], presentation)
+  const legacy: LegacyDigestState = { channel: 'C', since: time('2026-10-09'), seen: [emojiKey(one), emojiKey(two)],
+    weeks: { '2026-10-09': { emoji: [one, two], timeZone: 'America/New_York', op: { ts: '1.0', text: body },
+      days: { '2026-10-09': { ts: '2.0', text: day }, '2026-10-10/U-Bob': { ts: '3.0', text: ':two:' } } } },
+    leaderboard: { ts: 'pin', text: pinned } }
+  const thread = weekThread('2026-10-09')
+  const status = migrateDigest(legacy)
+  assert.deepEqual(status, { version: 2, channel: 'C', since: legacy.since, seen: legacy.seen,
+    weeks: { '2026-10-09': { emoji: [one, two], timeZone: 'America/New_York' } },
+    slots: {
+      [thread]: { channel: 'C', parent: { ts: '1.0', hash: msgHash(tagSlot(body, thread, null)) }, slots: {
+        '2026-10-09': { ts: '2.0', hash: msgHash(tagSlot(day, thread, '2026-10-09')) },
+        '2026-10-10/U-Bob': { ts: '3.0', hash: msgHash(tagSlot(':two:', thread, '2026-10-10/U-Bob')) },
+      } },
+      'leaderboard:pin': { channel: 'C', parent: { ts: 'pin', hash: msgHash(tagSlot(pinned, 'leaderboard:pin', null)) }, slots: {} },
+    } })
+  const h = harness(status)
+  assert.equal(await h.sync([one, two], { presentation, leaderboardTs: 'pin' }), 'no new emoji')
+  assert.deepEqual(h.slack.calls, [])
+  assert.deepEqual(h.status(), status)
+  assert.throws(() => migrateDigest({ ...legacy, pending: { week: '2026-10-09', text: body } }),
+    { message: 'Unresolved Slack post for 2026-10-09/OP; inspect before retrying' })
+})
+
+test('unbootstrapped channel fails closed', async () => {
+  const h = harness(undefined)
+  await assert.rejects(h.sync([]), { message: 'Backfill must be bootstrapped before daily posting' })
+  assert.deepEqual(h.slack.calls, [])
+})
+
 test('adopts an existing pinned message by editing it once, never posts a replacement', async () => {
-  const state = empty()
-  const h = harness(state)
-  const body = '*0 custom emoji* all-time, from 0 people\n\nCounts include aliases and currently existing emoji.'
-  assert.equal(await syncDigest([], h.store, h.slack, { leaderboardTs: 'pinned-ts' }), 'updated leaderboard; no new emoji')
-  assert.deepEqual(h.calls, [['edit', 'pinned-ts', body]])
-  assert.deepEqual(h.state().leaderboard, { ts: 'pinned-ts', text: body })
-  h.calls.length = 0
-  assert.equal(await syncDigest([], h.store, h.slack, { leaderboardTs: 'pinned-ts' }), 'no new emoji')
-  assert.deepEqual(h.calls, [])
+  const h = harness(empty(), [{ ts: 'pinned-ts', text: 'made by hand', bot_id: 'B_BOT' }])
+  const body = `*0 custom emoji* all-time, from 0 people${LEADERBOARD}`
+  assert.equal(await h.sync([], { leaderboardTs: 'pinned-ts' }), 'updated leaderboard; no new emoji')
+  assert.deepEqual(h.writes(), [['edit', 'pinned-ts', body]])
+  assert.deepEqual(h.status().slots['leaderboard:pinned-ts'], { channel: 'C', parent: postedRecord('leaderboard:pinned-ts', null, 'pinned-ts', body), slots: {} })
+  h.reset()
+  assert.equal(await h.sync([], { leaderboardTs: 'pinned-ts' }), 'no new emoji')
+  assert.deepEqual(h.slack.calls, [])
 })
 
 test('pinned counts track deletions and ranking changes even when no new emoji were added', async () => {
   const a = emoji('one', '2026-10-01', 'Alice')
   const b = emoji('two', '2026-10-01', 'Bob')
   const c = emoji('three', '2026-10-01', 'Bob')
-  const h = harness(empty())
-  await syncDigest([a, b, c], h.store, h.slack, { leaderboardTs: 'pin' })
-  h.calls.length = 0
-  assert.equal(await syncDigest([a], h.store, h.slack, { leaderboardTs: 'pin' }), 'updated leaderboard; no new emoji')
-  assert.deepEqual(h.calls, [['edit', 'pin', '*1 custom emoji* all-time, from 1 person\nAlice — 1\n\nCounts include aliases and currently existing emoji.']])
-  h.calls.length = 0
-  await syncDigest([b], h.store, h.slack, { leaderboardTs: 'pin' })
-  assert.deepEqual(h.calls, [['edit', 'pin', '*1 custom emoji* all-time, from 1 person\nBob — 1\n\nCounts include aliases and currently existing emoji.']])
+  const h = harness(empty(), [{ ts: 'pin', text: '', bot_id: 'B_BOT' }])
+  await h.sync([a, b, c], { leaderboardTs: 'pin' })
+  h.reset()
+  assert.equal(await h.sync([a], { leaderboardTs: 'pin' }), 'updated leaderboard; no new emoji')
+  assert.deepEqual(h.writes(), [['edit', 'pin', `*1 custom emoji* all-time, from 1 person\nAlice — 1${LEADERBOARD}`]])
+  h.reset()
+  await h.sync([b], { leaderboardTs: 'pin' })
+  assert.deepEqual(h.writes(), [['edit', 'pin', `*1 custom emoji* all-time, from 1 person\nBob — 1${LEADERBOARD}`]])
 })
 
 test('failed pinned edits retry the same message without caching success or posting', async () => {
+  const h = harness(empty(), [{ ts: 'pin', text: '', bot_id: 'B_BOT' }])
+  h.fail(refuse('chat.update', 'internal_error'))
+  await assert.rejects(h.sync([], { leaderboardTs: 'pin' }), { message: 'chat.update: internal_error' })
+  assert.deepEqual(h.status().slots, {})
+  h.fail()
+  h.reset()
+  await h.sync([], { leaderboardTs: 'pin' })
+  assert.deepEqual(h.writes(), [['edit', 'pin', `*0 custom emoji* all-time, from 0 people${LEADERBOARD}`]])
+})
+
+test('a pinned message deleted by hand fails the run instead of being reposted', async () => {
   const h = harness(empty())
-  await assert.rejects(syncDigest([], h.store, { ...h.slack, edit: async () => { throw new Error('offline') } }, { leaderboardTs: 'pin' }), { message: 'offline' })
-  assert.equal(h.state().leaderboard, undefined)
-  assert.deepEqual(h.calls, [])
-  await syncDigest([], h.store, h.slack, { leaderboardTs: 'pin' })
-  assert.deepEqual(h.calls, [['edit', 'pin', '*0 custom emoji* all-time, from 0 people\n\nCounts include aliases and currently existing emoji.']])
+  await assert.rejects(h.sync([], { leaderboardTs: 'pin' }), { message: 'chat.update: message_not_found' })
+  assert.deepEqual(h.posts(), [])
 })
 
 test('an unconfigured run never edits a saved pinned target; a new target is explicitly adopted', async () => {
-  const h = harness({ ...empty(), leaderboard: { ts: 'old-pin', text: 'old text' } })
-  await syncDigest([], h.store, h.slack)
-  assert.deepEqual(h.calls, [])
-  await syncDigest([], h.store, h.slack, { leaderboardTs: 'new-pin' })
-  assert.deepEqual(h.calls, [['edit', 'new-pin', '*0 custom emoji* all-time, from 0 people\n\nCounts include aliases and currently existing emoji.']])
+  const h = harness({ ...empty(), slots: { 'leaderboard:old-pin': { channel: 'C', parent: { ts: 'old-pin', hash: 'old' }, slots: {} } } },
+    [{ ts: 'new-pin', text: '', bot_id: 'B_BOT' }])
+  await h.sync([])
+  assert.deepEqual(h.slack.calls, [])
+  await h.sync([], { leaderboardTs: 'new-pin' })
+  assert.deepEqual(h.writes(), [['edit', 'new-pin', `*0 custom emoji* all-time, from 0 people${LEADERBOARD}`]])
 })
 
 test('bootstrap replaces only a pristine from-now state ending where the backfill does', () => {
-  const init: DigestState = { channel: 'C', since: 100, seen: ['a'], weeks: {} }
-  const backfill: DigestState = { channel: 'C', since: 100, seen: ['a', 'b'], weeks: { '2026-01-02': { emoji: [], days: {}, op: { ts: '1.0', text: 'x' } } } }
-  const record = { emoji: [], days: {}, op: { ts: '2.0', text: 'y' } }
+  const init: DigestStatus = { version: 2, channel: 'C', since: 100, seen: ['a'], weeks: {}, slots: {} }
+  const backfill: DigestStatus = { ...init, seen: ['a', 'b'], weeks: { '2026-01-02': { emoji: [] } },
+    slots: { [weekThread('2026-01-02')]: { slots: {}, parent: { ts: '1.0', hash: 'x' } } } }
   assert.deepEqual([
     bootstrapConflict(undefined, backfill),
     bootstrapConflict(init, backfill),
-    bootstrapConflict({ ...init, weeks: { '2026-10-23': record } }, backfill),
-    bootstrapConflict({ ...init, pending: { week: '2026-10-23', text: 'z' } }, backfill),
-    bootstrapConflict({ ...init, leaderboard: { ts: '3.0', text: 'l' } }, backfill),
+    bootstrapConflict({ ...init, weeks: { '2026-10-23': { emoji: [] } } }, backfill),
+    bootstrapConflict({ ...init, slots: { [weekThread('2026-10-23')]: { slots: {} } } }, backfill),
+    bootstrapConflict({ ...init, slots: { 'leaderboard:3.0': { slots: {}, parent: { ts: '3.0', hash: 'l' } } } }, backfill),
     bootstrapConflict({ ...init, channel: 'D' }, backfill),
     bootstrapConflict({ ...init, since: 99 }, backfill),
   ], [
     undefined,
     undefined,
     'already bootstrapped: weeks already posted',
-    'already bootstrapped: a post is pending',
-    'already bootstrapped: leaderboard already posted',
+    'already bootstrapped: weeks already posted',
+    undefined,
     'already bootstrapped: different channel',
     'already bootstrapped: since 99 != 100',
   ])
@@ -313,40 +456,40 @@ test('bootstrap replaces only a pristine from-now state ending where the backfil
 
 test('person-day replies post per contributor under their name and avatar; days already posted stay single replies', async () => {
   const h = harness(empty())
-  const posts: unknown[][] = []
-  const slack: DigestSlack = { ...h.slack, post: async (body, thread, username, icon) => { posts.push([body, thread, username, icon]); return `ts-${posts.length + 1}` } }
   const presentation = { threadReplies: 'person-day' as const, avatarEmoji: { 'U-Alice': 'alice' }, contributorNames: { 'U-Alice': 'Al' } }
   const legacy = emoji('legacy', '2026-10-09T10:00:00Z')
-  await syncDigest([legacy], h.store, h.slack)
-  const opTs = h.state().weeks['2026-10-09'].op!.ts
-  assert.deepEqual(Object.keys(h.state().weeks['2026-10-09'].days), ['2026-10-09'])
+  await h.sync([legacy])
+  const thread = () => h.status().slots[weekThread('2026-10-09')]
+  assert.deepEqual(Object.keys(thread().slots), ['2026-10-09'])
 
   const late = emoji('late', '2026-10-09T11:00:00Z', 'Bob')
   const a = emoji('a', '2026-10-10T10:00:00Z')
   const b = emoji('b', '2026-10-10T11:00:00Z', 'Bob')
   const c = emoji('c', '2026-10-10T12:00:00Z')
-  await syncDigest([legacy, late, a, b, c], h.store, slack, { presentation })
-  assert.deepEqual(posts, [
-    [':a: :c:', opTs, 'Al · Oct 10', { emoji: ':alice:' }],
-    [':b:', opTs, 'Bob · Oct 10', undefined],
+  h.reset()
+  await h.sync([legacy, late, a, b, c], { presentation })
+  assert.deepEqual(h.posts(), [
+    [':a: :c:', ts(1), 'Al · Oct 10', { icon_emoji: ':alice:' }],
+    [':b:', ts(1), 'Bob · Oct 10', {}],
   ])
-  assert.deepEqual(Object.keys(h.state().weeks['2026-10-09'].days).sort(), ['2026-10-09', '2026-10-10/U-Alice', '2026-10-10/U-Bob'])
-  assert.equal(h.state().weeks['2026-10-09'].days['2026-10-09'].text, rollupBody([legacy, late], presentation))
+  assert.deepEqual(Object.keys(thread().slots).sort(), ['2026-10-09', '2026-10-10/U-Alice', '2026-10-10/U-Bob'])
+  assert.deepEqual(thread().slots['2026-10-09'], rec('2026-10-09', '2026-10-09', ts(2), rollupBody([legacy, late], presentation)))
 
   const d = emoji('d', '2026-10-10T13:00:00Z', 'Bob')
-  await syncDigest([legacy, late, a, b, c, d], h.store, slack, { presentation })
-  assert.equal(posts.length, 2)
-  assert.deepEqual(h.state().weeks['2026-10-09'].days['2026-10-10/U-Bob'], { ts: 'ts-3', text: ':b: :d:' })
+  h.reset()
+  await h.sync([legacy, late, a, b, c, d], { presentation })
+  assert.deepEqual(h.posts(), [])
+  assert.deepEqual(thread().slots['2026-10-10/U-Bob'], rec('2026-10-09', '2026-10-10/U-Bob', ts(4), ':b: :d:'))
 
   // A badged photo wins over the avatar emoji, and is only made for a new post.
-  posts.length = 0
+  h.reset()
   const asked: string[] = []
   const avatarUrl = async (id: string) => { asked.push(id); return id === 'U-Alice' ? 'https://bot.example/avatars/a.png' : null }
   const all = [legacy, late, a, b, c, d, emoji('e', '2026-10-11T10:00:00Z'), emoji('f', '2026-10-11T11:00:00Z', 'Bob')]
-  await syncDigest(all, h.store, slack, { presentation, avatarUrl })
-  assert.deepEqual(posts, [
-    [':e:', opTs, 'Al · Oct 11', { url: 'https://bot.example/avatars/a.png' }],
-    [':f:', opTs, 'Bob · Oct 11', undefined],
+  await h.sync(all, { presentation, avatarUrl })
+  assert.deepEqual(h.posts(), [
+    [':e:', ts(1), 'Al · Oct 11', { icon_url: 'https://bot.example/avatars/a.png' }],
+    [':f:', ts(1), 'Bob · Oct 11', {}],
   ])
   assert.deepEqual(asked, ['U-Alice', 'U-Bob'])
 })

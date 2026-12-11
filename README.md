@@ -22,7 +22,7 @@ The software is publicly distributable and self-hostable, but rich history and C
 
 Requires Node 22+, pnpm, a Slack app, and Cloudflare Workers with KV and SQLite Durable Objects.
 
-1. Install an app using [manifest.json][manifest] and invite it to the target channel. History scopes support thread workshopping; `chat:write.customize` supports date-based sender names.
+1. Install an app using [manifest.json][manifest] and invite it to the target channel. History scopes (`channels:history` for a public channel, `groups:history` for a private one) let a run find a post that was interrupted mid-flight, and support thread workshopping; `chat:write.customize` supports date-based sender names.
 2. Copy [examples/workspace.json][config] to `deployments/my-team.json`. Configure its name, Slack team/domain/channel, administrator ID, Worker name/URL, Cloudflare account, and KV namespace ID.
 3. Copy [.dev.vars.example][secrets] to `.dev.vars.my-team`, matching the config's `secretsFile`. Fill in the bot token, authorized user's Slack `d` cookie, random trigger key, and project Cloudflare API token. Never commit these. The session token is derived from the cookie.
 4. Create the KV namespace using Wrangler, then use the explicit workspace commands below. Deployment uses the selected project's API token, not a global Wrangler login.
@@ -63,7 +63,7 @@ Headshot conflicts owned by others are never removed. Review names and avatar co
 
 Backfill and thread workshopping use [thrds]. Generate a dated snapshot with `pnpm backfill -w my-team -s YYYY-MM-DD -o tmp/backfill.md`, stage privately, review and publish, then bootstrap from the recorded message IDs. Keep snapshots, thread clones, and Gist mirrors private. Do not republish stale drafts over Worker-maintained messages.
 
-New-message intents are persisted before posting. Ambiguous failures pause rather than blindly repost; inspect authenticated status and Slack before repair. Successful edits are resumable. Quiet polls read inventory and persist state without writing Slack messages.
+Each week is a [thrds-ts] slotted thread (`syncSlots`): the Durable Object keeps every thread's message IDs and content hashes beside the emoji history, and each post carries its week and day in Slack message metadata. A post's intent is saved first; if a run dies mid-post, the next one searches the channel for the tagged message and adopts it, posting again only if it never landed. Edits are resumable. A week message deleted by hand pauses the job and alerts the administrator, rather than being reposted out of order. Quiet polls read inventory and make no Slack calls.
 
 `pnpm dev -w my-team` uses port 6132 and local storage, but real credentials can still write real Slack messages when triggered. Use an isolated test workspace.
 

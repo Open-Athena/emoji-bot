@@ -1,15 +1,43 @@
 import { DurableObject } from 'cloudflare:workers'
-import { SlackApiError } from '@open-athena/thrds'
+import type { SlotState } from '@open-athena/thrds'
+import { durableObjectStore } from '@open-athena/thrds/kv'
 import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
 import { getCreds, listEmoji } from './newEmoji'
 import { botTeamId, slackFor } from './bot'
 import { sessionTeamId } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
-import { DigestState, bootstrapConflict, refileWeeks, syncDigest } from './rollup'
+import { DigestState, DigestStatus, LegacyDigestState, bootstrapConflict, migrateDigest, refileWeeks, syncDigest } from './rollup'
+
+/** Slot state keys: `slots/<thread key>`, one per thread, beside the digest's `digest`. */
+const SLOTS = 'slots/'
 
 export class DigestCoordinator extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve()
+
+  private async status(): Promise<DigestStatus | undefined> {
+    const state = await this.ctx.storage.get<DigestState>('digest')
+    if (!state) return undefined
+    const slots = await this.ctx.storage.list<SlotState>({ prefix: SLOTS })
+    return { ...state, slots: Object.fromEntries([...slots].map(([key, value]) => [key.slice(SLOTS.length), value])) }
+  }
+
+  /** Write a status in one transaction: its digest and threads, dropping `drop` threads and adding `extra` keys. */
+  private async save({ slots, ...state }: DigestStatus, drop: string[] = [], extra: Record<string, unknown> = {}): Promise<void> {
+    await this.ctx.storage.transaction(async txn => {
+      for (const [key, value] of Object.entries(extra)) await txn.put(key, value)
+      if (drop.length) await txn.delete(drop.map(key => SLOTS + key))
+      for (const [key, value] of Object.entries(slots)) await txn.put(SLOTS + key, value)
+      await txn.put('digest', state)
+    })
+  }
+
+  /** Version 1 kept message ts/text in the digest. Move them to slot state once, keeping the original as `digest.v1`. */
+  private async migrate(): Promise<void> {
+    const stored = await this.ctx.storage.get<DigestState | LegacyDigestState>('digest')
+    if (!stored || stored.version === 2) return
+    await this.save(migrateDigest(stored), [], { 'digest.v1': stored })
+  }
 
   async fetch(req: Request): Promise<Response> {
     const previous = this.tail
@@ -17,30 +45,35 @@ export class DigestCoordinator extends DurableObject<Env> {
     this.tail = new Promise(resolve => { release = resolve })
     await previous
     try {
+      await this.migrate()
       const path = new URL(req.url).pathname
       if (path === '/bootstrap' && req.method === 'POST') {
-        const state = await req.json<DigestState>()
-        const conflict = bootstrapConflict(await this.ctx.storage.get<DigestState>('digest'), state)
-        if (conflict) return new Response(conflict, { status: 409 })
-        if (state.channel !== channelFor(this.env) || !Array.isArray(state.seen) || !state.weeks || !Number.isFinite(state.since)) {
+        const next = await req.json<DigestStatus>()
+        if (next.version !== 2 || next.channel !== channelFor(this.env) || !Array.isArray(next.seen) || !next.weeks || !next.slots || !Number.isFinite(next.since)) {
           return new Response('invalid bootstrap', { status: 400 })
         }
-        await this.ctx.storage.put('digest', state)
+        const conflict = bootstrapConflict(await this.status(), next)
+        if (conflict) return new Response(conflict, { status: 409 })
+        await this.save(next)
         return new Response('bootstrapped\n')
       }
-      if (path === '/status') return Response.json(await this.ctx.storage.get('digest') ?? null)
+      if (path === '/status') return Response.json(await this.status() ?? null)
       const repost = path === '/repost' && req.method === 'POST'
       if (path !== '/run' && !repost) return new Response('not found', { status: 404 })
       const rules = { weekStartsOn: weekDay(Number(this.env.WEEK_STARTS_ON ?? 5)), timeZone: timeZone(this.env.TIME_ZONE) }
-      let refiled: DigestState | undefined
+      let refile: { status: DigestStatus, drop: string[] } | undefined
       if (repost) {
         const { weeks } = await req.json<{ weeks: string[] }>()
-        const state = await this.ctx.storage.get<DigestState>('digest')
-        if (!state) return new Response('not bootstrapped', { status: 409 })
-        try { refiled = refileWeeks(state, weeks, rules) } catch (e) { return new Response((e as Error).message, { status: 400 }) }
+        const before = await this.status()
+        if (!before) return new Response('not bootstrapped', { status: 409 })
+        try {
+          const status = refileWeeks(before, weeks, rules)
+          refile = { status, drop: Object.keys(before.slots).filter(key => !Object.hasOwn(status.slots, key)) }
+        } catch (e) {
+          return new Response((e as Error).message, { status: 400 })
+        }
       }
       const channel = channelFor(this.env)
-      const client = slackFor(this.env.SLACK_BOT_TOKEN, channel)
       if (!this.env.SLACK_TEAM_ID || await botTeamId(this.env.SLACK_BOT_TOKEN) !== this.env.SLACK_TEAM_ID ||
         await sessionTeamId(await getCreds(this.env)) !== this.env.SLACK_TEAM_ID) {
         throw new Error('workspace identity mismatch; refusing to post')
@@ -49,29 +82,20 @@ export class DigestCoordinator extends DurableObject<Env> {
       const all = await listEmoji(this.env)
       // Keep observation history so later deletions don't erase the source data.
       await this.env.STATE.put(`snapshots/${new Date().toISOString().slice(0, 10)}`, JSON.stringify(all))
-      if (refiled) await this.ctx.storage.put('digest', refiled)
+      if (refile) await this.save(refile.status, refile.drop)
       const result = await syncDigest(all, {
         get: () => this.ctx.storage.get<DigestState>('digest'),
         put: state => this.ctx.storage.put('digest', state),
-      }, {
-        post: async (text, threadTs, username, icon) =>
-          (await client.post({ text, username, ...(icon?.url ? { iconUrl: icon.url } : icon?.emoji ? { iconEmoji: icon.emoji } : {}) }, threadTs)).id,
-        edit: async (ts, text) => { await client.edit(ts, text) },
-        remove: async ts => {
-          try {
-            await client.delete(ts, { orphansOk: true })
-          } catch (e) {
-            if (!(e instanceof SlackApiError && e.code === 'message_not_found')) throw e
-          }
-        },
-      }, { presentation, ...rules, avatarUrl: id => avatarUrl(this.env, id),
-        leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined })
+      }, slackFor(this.env.SLACK_BOT_TOKEN, channel), durableObjectStore(this.ctx.storage, { prefix: SLOTS }), {
+        presentation, ...rules, avatarUrl: id => avatarUrl(this.env, id),
+        leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined,
+      })
       return new Response(`${result}\n`)
     } catch (error) {
       const lastAlert = await this.ctx.storage.get<number>('lastAlert') ?? 0
       if (Date.now() - lastAlert > 86400000) {
         await slackFor(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID).post(
-          'Emoji digest paused after an error. Check the Worker logs and authenticated /status before retrying; unresolved post intents must be inspected to avoid duplicate messages.')
+          `Emoji digest paused after an error (\`${(error as Error).message}\`). Check the Worker logs and authenticated /status before retrying.`)
         await this.ctx.storage.put('lastAlert', Date.now())
       }
       throw error

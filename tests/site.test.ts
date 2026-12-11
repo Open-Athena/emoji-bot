@@ -11,8 +11,8 @@ function harness() {
   const env = {
     TEAM_DOMAIN: 'example', TEAM_ID: 'TEXAMPLE', TRIGGER_KEY: 'private-trigger',
     ASSETS: { fetch: async () => new Response('application shell') },
-    BOT: { fetch: async () => { reads++; return Response.json({ channel: 'CEXAMPLE', since: 123, seen: ['private-state'],
-      pending: { text: 'private intent' }, weeks: {} }) } },
+    BOT: { fetch: async () => { reads++; return Response.json({ version: 2, channel: 'CEXAMPLE', since: 123, seen: ['private-state'],
+      weeks: {}, slots: { 'leaderboard:1.0': { slots: {}, pending: { slot: null, hash: 'private intent', at: 1 } } } }) } },
     DATA: { list: async () => ({ keys: [], list_complete: true }), get: async () => null },
   } as unknown as SiteEnv
   const gate = createGate({ store: memoryGrantStore(), secret: 'synthetic-test-secret' })
