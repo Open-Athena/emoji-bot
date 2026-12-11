@@ -3,9 +3,9 @@ import type { SlotState } from '@open-athena/thrds'
 import { durableObjectStore } from '@open-athena/thrds/kv'
 import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
-import { getCreds, listEmoji } from './newEmoji'
+import { getCreds, listEmoji } from './inventory'
 import { botTeamId, slackFor } from './bot'
-import { sessionTeamId } from './session'
+import { SessionAuthError, sessionTeamId } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
 import { DigestState, DigestStatus, LegacyDigestState, bootstrapConflict, migrateDigest, refileWeeks, syncDigest } from './rollup'
 
@@ -94,8 +94,10 @@ export class DigestCoordinator extends DurableObject<Env> {
     } catch (error) {
       const lastAlert = await this.ctx.storage.get<number>('lastAlert') ?? 0
       if (Date.now() - lastAlert > 86400000) {
-        await slackFor(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID).post(
-          `Emoji digest paused after an error (\`${(error as Error).message}\`). Check the Worker logs and authenticated /status before retrying.`)
+        const fix = error instanceof SessionAuthError
+          ? 'The session cookie is stale: re-extract the `d` cookie into the secrets file and run `pnpm workspace sync-secrets`.'
+          : 'Check the Worker logs and authenticated /status before retrying.'
+        await slackFor(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID).post(`Emoji digest paused after an error (\`${(error as Error).message}\`). ${fix}`)
         await this.ctx.storage.put('lastAlert', Date.now())
       }
       throw error

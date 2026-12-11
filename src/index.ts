@@ -1,4 +1,3 @@
-import { checkNewEmoji } from './newEmoji'
 import { postLeaderboard, postWeekly } from './weekly'
 import { Env } from './env'
 import { isAvatarPath, serveAvatar } from './avatar'
@@ -6,10 +5,7 @@ import { channelFor } from './env'
 import { collect, enqueue, status, userSlack, USAGE_CRON } from './collector'
 export { DigestCoordinator } from './coordinator'
 
-async function run(env: Env): Promise<Response> {
-  if (env.DIGEST) return env.DIGEST.getByName(channelFor(env)).fetch('https://digest/run')
-  return new Response(await checkNewEmoji(env) + '\n')
-}
+const run = (env: Env): Promise<Response> => env.DIGEST.getByName(channelFor(env)).fetch('https://digest/run')
 
 export default {
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
@@ -35,7 +31,6 @@ export default {
       case '/bootstrap':
       case '/repost':
       case '/status':
-        if (!env.DIGEST) return new Response('threaded digest disabled', { status: 404 })
         return env.DIGEST.getByName(channelFor(env)).fetch(req)
       case '/weekly': return new Response(await postWeekly(env, now) + '\n')
       case '/leaderboard': return new Response(await postLeaderboard(env) + '\n')

@@ -1,7 +1,7 @@
 /** Weekly job: rollup of the trailing week, grouped by contributor. */
 import { slackFor } from './bot'
 import { leaderboardPost, weeklyPost } from './formats'
-import { listEmoji } from './newEmoji'
+import { listEmoji } from './inventory'
 import { Env, channelFor } from './env'
 
 export async function postWeekly(env: Env, now: number): Promise<string> {

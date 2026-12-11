@@ -15,11 +15,6 @@ export async function botTeamId(token: string): Promise<string> {
   return teamId
 }
 
-/** Official emoji map (name -> url / "alias:foo"); no dates or authors. Fallback data source. */
-export async function emojiList(token: string): Promise<Record<string, string>> {
-  return (await slackFor(token).api('emoji.list'))['emoji'] as Record<string, string>
-}
-
 /** A user's largest profile photo, or null for an unknown user. */
 export async function userPhoto(token: string, id: string): Promise<string | null> {
   const user = await slackFor(token).userInfo(id)

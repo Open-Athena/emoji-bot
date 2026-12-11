@@ -14,14 +14,6 @@ export interface AdminEmoji {
   unavailable?: 'replaced' | 'deleted'
 }
 
-/** Persisted in KV under "state". */
-export interface State {
-  /** Max `created` timestamp seen so far. */
-  watermark: number
-  /** Name snapshot, for fallback diffing via official `emoji.list` when session auth dies. */
-  names: string[]
-}
-
 export interface SlackUser {
   id: string
   deleted: boolean

@@ -2,9 +2,9 @@
 
 Self-hosted Slack custom emoji digests, avatar emoji, and a live contributor leaderboard, running on Cloudflare Workers. Polls hourly by default: one weekly channel post accumulates additions, with one daily reply inside its thread. Later polls edit those messages. Plain contributor names avoid explicit mentions; optional avatar emoji replace bullets. A configured pinned leaderboard updates in place.
 
-See the [synthetic Slack-style preview][demo]. Names and content are fictional; per-creator reply senders are a format proposal, not the deployed daily format.
+See the [synthetic Slack-style preview][demo]. Names and content are fictional; its per-creator reply senders are the `presentation.threadReplies: "person-day"` option.
 
-An authenticated workspace app is being built under [site/][site], with Feed, Usage, and Catalog views. Run `pnpm site:dev` and open `http://localhost:6140/demo` for synthetic data. Production provisioning and browser verification are not complete.
+A separate authenticated workspace app under [site/][site] serves Feed, Usage, and Catalog views. Run `pnpm site:dev` and open `http://localhost:6140/demo` for synthetic data.
 
 ## Workflow
 
@@ -69,22 +69,23 @@ Each week is a [thrds-ts] slotted thread (`syncSlots`): the Durable Object keeps
 
 ## Usage Tracking (Experimental)
 
-The initial reaction backfill is a local, read-only Slack importer. It requires explicit joined, non-shared public channels and `channels:read` plus `channels:history` access. No scopes are added automatically; ask your administrator to approve any changes. It uses the selected bot token only, never the user-session cookie.
+With a D1 database and a Slack *user* token (`SLACK_USER_TOKEN`), the bot Worker records custom emoji use in public channels, including Slack Connect channels: reactions and emoji typed in messages, in top-level messages and thread replies, with authors and times but no message text. It reads with the user token (the manifest's `channels:read`, `channels:history` and `users:read` user scopes), so the bot never joins channels. A per-minute cron spends a small call budget: hourly it lists channels and members and re-scans each channel's last 7 days, and it fills requested history ranges newest first, each span exactly once. A rate limit pauses collection until Slack's `Retry-After`. The [site]'s Usage view reads this data.
 
 ```bash
-pnpm usage backfill -w my-team -c CPUBLIC -s 2026-10-01 -u 2026-10-20
-pnpm usage report -w my-team --exclude-channel CEXCLUDED
-pnpm usage report -w my-team --include-user UALICE
-pnpm usage report -w my-team --exclude-user UEMOJIBOT --exclude-author UEMOJIBOT
+pnpm workspace usage-db -w my-team      # create the D1 database and record its ID
+pnpm workspace usage-migrate -w my-team
+pnpm workspace sync-secrets -w my-team  # after adding SLACK_USER_TOKEN to the secrets file
+pnpm run deploy -w my-team
+pnpm usage -w my-team enqueue -b 90d    # or -o DATE [-l DATE]; -c CHANNEL... to limit; -r re-reads covered spans
+pnpm usage -w my-team status
+pnpm usage -w my-team run               # one collection round now
 ```
 
-Private JSON archives default to `tmp/WORKSPACE-usage.json`; use `-f` for another private path. Do not run concurrent imports into one archive. Reports include reaction leaderboards, known reactors, message links, and first-observed times. Ingestion retains all users and bots, including Emoji Bot, within the explicitly authorized public channels. No identity has a hardcoded exclusion. View filters never discard stored data: omit them for an unfiltered report. `--include-user`/`--exclude-user` filter reacting actors; `--include-author`/`--exclude-author` filter target message authors (user IDs or `bot:BOT_ID`). Incomplete actor lists produce explicitly labeled lower-bound filtered counts. Channel IDs passed via `-c` select collection scope for backfill; `--exclude-channel` affects only the resulting view, not ingestion.
-
-Backfill covers surviving top-level messages only, not thread replies or deleted messages. Message dates are not reaction dates. Re-scans replace snapshots rather than adding counts. The CLI has no live listener, inline parser, dashboard, or automatic collection yet. Archives are pruned to a 90-day message window on import; no background cleanup runs while the CLI is idle. Treat local archives as sensitive and do not publish them.
+Coverage is whatever has been enqueued and collected so far (`status` shows it per channel), so counts are lower bounds until history is filled. Data stays in the workspace's Cloudflare account; treat it as sensitive.
 
 ## Future Work
 
-The remaining [usage analytics design][usage] and a [credential-free transcript renderer / curated emoji feed][renderer] are not shipped services. Public examples must use synthetic or explicitly approved content, never automatic exports of private workspace data.
+The authenticated feed, usage and catalog site is shipped ([site/README.md][site]); the rest of the [usage analytics design][usage] and a [credential-free transcript renderer][renderer] are not. Public examples must use synthetic or explicitly approved content, never automatic exports of private workspace data.
 
 [demo]: docs/demo.html
 [skill]: skills/slack-emoji/SKILL.md

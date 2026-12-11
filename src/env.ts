@@ -1,6 +1,6 @@
 /** Worker bindings/vars/secrets. (Separate from types.ts so the CLI can typecheck without workers-types.) */
 export interface Env {
-  DIGEST?: DurableObjectNamespace
+  DIGEST: DurableObjectNamespace
   STATE: KVNamespace
   /** Public-channel usage store; absent disables collection. */
   USAGE?: D1Database

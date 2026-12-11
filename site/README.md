@@ -12,7 +12,6 @@ pnpm site -w WORKSPACE migrate -n
 pnpm site -w WORKSPACE migrate
 pnpm site -w WORKSPACE sync-secrets
 pnpm site -w WORKSPACE deploy
-pnpm site -w WORKSPACE import-usage -n
 ```
 
 Cloudflare provisioning requires D1/KV access, permission to deploy the site Worker and bind the bot service, and custom-domain permissions for the target zone. A token scoped only to the existing bot is insufficient. No global Wrangler login fallback is used.
