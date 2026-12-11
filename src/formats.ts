@@ -2,8 +2,19 @@
 import { AdminEmoji } from './types'
 import { mapped, type Presentation } from './presentation'
 
+/** Slack resolves shortcodes to today's image; keep history out of the visual roster. */
+export function displayEmoji(es: AdminEmoji[]): AdminEmoji[] {
+  const latest = new Map<string, AdminEmoji>()
+  for (const e of es) {
+    if (e.unavailable === 'deleted') continue
+    const previous = latest.get(e.name)
+    if (!previous || e.created >= previous.created) latest.set(e.name, e)
+  }
+  return [...latest.values()].sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
+}
+
 export const names = (es: AdminEmoji[], presentation: Presentation = {}) =>
-  es.map(e => e.unavailable ? `~${e.name}~ (${e.unavailable})` : `:${mapped(presentation.avatarAliases, e.name) ?? e.name}:`).join(' ')
+  displayEmoji(es).map(e => `:${mapped(presentation.avatarAliases, e.name) ?? e.name}:`).join(' ')
 
 /** Contributors, most emoji first. */
 export function byUser(es: AdminEmoji[]): [string, AdminEmoji[]][] {

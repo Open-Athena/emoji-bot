@@ -10,7 +10,7 @@ An authenticated workspace app is being built under [site/][site], with Feed, Us
 
 Find emoji through [Slackmoji] or [Slackmojis], or prepare your own logo with the included [/slack-emoji skill][skill]. Upload to Slack, then let the bot collect additions into readable weekly threads. Avatar backfill is a separate, explicit CLI operation.
 
-Observed uploads remain in history after deletion. Complete inventory polls mark old versions as struck-through names labeled “replaced” or “deleted.” Headers count uploads, including aliases and replacements; the live leaderboard counts currently existing entries. This is not a deletion audit log: uploads deleted between polls can be missed.
+Observed uploads remain in stored history after deletion. Slack rollups show each shortcode once per message, using its current image, without replacement/deletion tombstones. Deleted names are omitted and headers count displayed unique entries, including aliases. An older day's reply keeps a replaced shortcode rendered normally, while the weekly OP collapses repeated uploads of that name. The live leaderboard counts currently existing entries. This is not a deletion audit log: uploads deleted between polls can be missed.
 
 ## API Limitations
 

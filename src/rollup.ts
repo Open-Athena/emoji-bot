@@ -1,4 +1,4 @@
-import { byUser, names, pinnedLeaderboardPost, roster } from './formats'
+import { byUser, displayEmoji, names, pinnedLeaderboardPost, roster } from './formats'
 import { AdminEmoji } from './types'
 import { mapped, weekDay, type Presentation } from './presentation'
 
@@ -15,7 +15,7 @@ export const weekSender = (start: number) => `Week of ${new Intl.DateTimeFormat(
 }).format(new Date(start * 1000))}`
 
 export function rollupBody(emoji: AdminEmoji[], presentation: Presentation = {}): string {
-  const sorted = [...emoji].sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
+  const sorted = displayEmoji(emoji)
   const aliases = sorted.filter(e => e.is_alias).length
   const suffix = aliases ? ` (${aliases} ${aliases === 1 ? 'alias' : 'aliases'})` : ''
   return `*${sorted.length} emoji added*${suffix}` + (sorted.length ? `\n\n${roster(sorted, false, presentation)}` : '')
@@ -31,7 +31,7 @@ interface Reply { key: string, text: string, username: string, iconEmoji?: strin
  */
 function dayReplies(emoji: AdminEmoji[], day: string, posted: boolean, presentation: Presentation): Reply[] {
   if (posted || presentation.threadReplies !== 'person-day') return [{ key: day, text: rollupBody(emoji, presentation), username: day }]
-  const sorted = [...emoji].sort((a, b) => a.created - b.created || a.name.localeCompare(b.name))
+  const sorted = displayEmoji(emoji)
   return byUser(sorted).map(([id, list]) => {
     const avatar = mapped(presentation.avatarEmoji, id)
     return { key: `${day}/${id}`, text: names(list, presentation), username: `${mapped(presentation.contributorNames, id) ?? list[0].user_display_name} · ${dayLabel(day)}`,

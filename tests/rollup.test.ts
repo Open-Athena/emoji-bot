@@ -23,6 +23,22 @@ function harness(initial: DigestState | undefined) {
 }
 const empty = (): DigestState => ({ channel: 'C', since: time('2026-10-09'), seen: [], weeks: {} })
 
+test('cross-day replacements stay visual in the old reply and occur once in the weekly OP', async () => {
+  const h = harness(empty())
+  const old = emoji('portrait', '2026-10-09T10:00:00Z')
+  const arrow = emoji('arrow', '2026-10-09T10:00:01Z')
+  await syncDigest([old, arrow], h.store, h.slack)
+  h.calls.length = 0
+  const replacement = emoji('portrait', '2026-10-11T10:00:00Z')
+  await syncDigest([arrow, replacement], h.store, h.slack)
+  assert.deepEqual(h.calls, [
+    ['edit', 'ts-1', '*2 emoji added*\n\n• Alice — :arrow: :portrait:'],
+    ['post', '*1 emoji added*\n\n• Alice — :portrait:', 'ts-1', '2026-10-11'],
+  ])
+  assert.equal(h.state().weeks['2026-10-09'].days['2026-10-09'].text, '*2 emoji added*\n\n• Alice — :portrait: :arrow:')
+  assert.equal(h.state().weeks['2026-10-09'].emoji.length, 3)
+})
+
 test('replacement and deletion reconcile old messages without losing upload history', async () => {
   const h = harness(empty())
   const old = emoji('one', '2026-10-09T10:00:00Z')
@@ -31,7 +47,7 @@ test('replacement and deletion reconcile old messages without losing upload hist
   h.calls.length = 0
   const replacement = emoji('one', '2026-10-09T11:00:00Z')
   await syncDigest([replacement], h.store, h.slack)
-  const body = '*3 emoji added*\n\n• Alice — ~gone~ (deleted) ~one~ (replaced) :one:'
+  const body = '*1 emoji added*\n\n• Alice — :one:'
   assert.deepEqual(h.calls, [['edit', 'ts-1', body], ['edit', 'ts-2', body]])
   assert.deepEqual(h.state().weeks['2026-10-09'].emoji.map(e => [e.name, e.unavailable ?? null]),
     [['one', 'replaced'], ['gone', 'deleted'], ['one', null]])
@@ -119,7 +135,7 @@ test('deleted emoji remain in captured history', async () => {
   const before = h.state()
   h.calls.length = 0
   await syncDigest([], h.store, h.slack)
-  const body = '*1 emoji added*\n\n• Alice — ~one~ (deleted)'
+  const body = '*0 emoji added*'
   assert.deepEqual(h.calls, [['edit', 'ts-1', body], ['edit', 'ts-2', body]])
   before.weeks['2026-10-09'].emoji[0].unavailable = 'deleted'
   before.weeks['2026-10-09'].op!.text = body
