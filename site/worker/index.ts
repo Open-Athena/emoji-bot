@@ -1,4 +1,5 @@
 import { hasScope, type Gate } from '@open-athena/auth'
+import { OA_CALLBACK_PATH, OA_START_PATH, oaCallback, oaLoginOptions, oaStart, type OaLoginEnv } from '@open-athena/auth/oa-login'
 import { localDate, weekThread, type DigestStatus } from '../../src/rollup'
 import type { SiteData } from '../src/types'
 import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows } from '../../src/usage'
@@ -6,7 +7,8 @@ import { status as collectorStatus } from '../../src/collector'
 import { toTs } from '../../src/intervals'
 import { gateFor, handleAuth } from './auth'
 
-export interface SiteEnv {
+/** `OA_LOGIN_*`: the org's sign-in broker (login.oa.dev, login.hccs.dev), optional beside Google. */
+export interface SiteEnv extends OaLoginEnv {
   AUTH_DB: D1Database
   DATA: KVNamespace
   USAGE?: D1Database
@@ -122,6 +124,11 @@ function privateResponse(response: Response): Response {
 
 export async function handleRequest(request: Request, env: SiteEnv, gate: Gate | null): Promise<Response> {
   const url = new URL(request.url)
+  if (url.pathname === OA_START_PATH || url.pathname === OA_CALLBACK_PATH) {
+    // The sign-in page is the app's root, so a refused or failed sign-in lands there as `?error=oa:<reason>`.
+    const oa = oaLoginOptions(gate, env, request, { signInPath: '/' })
+    return privateResponse(url.pathname === OA_START_PATH ? await oaStart(oa, request) : await oaCallback(oa, request))
+  }
   if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
   if (!gate) return privateResponse(Response.json({ error: 'authentication not configured' }, { status: 503 }))
   if (url.pathname.startsWith('/api/auth/')) return privateResponse(await handleAuth(request, env, gate))

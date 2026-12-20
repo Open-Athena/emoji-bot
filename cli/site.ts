@@ -9,7 +9,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   workspace: { type: 'string', short: 'w' }, 'dry-run': { type: 'boolean', short: 'n', default: false },
 } })
 const action = positionals[0]
-if (!['config', 'create-db', 'deploy', 'migrate', 'sync-secrets'].includes(action)) throw new Error('usage: site -w NAME config|create-db|deploy|migrate|sync-secrets [-n]')
+if (!['config', 'create-db', 'deploy', 'migrate', 'put-secret', 'sync-secrets'].includes(action)) throw new Error('usage: site -w NAME config|create-db|deploy|migrate|sync-secrets [-n] | put-secret KEY < value')
 const workspace = loadWorkspace(values.workspace)
 const root = resolve(process.env.EMOJI_CONFIG_DIR ?? resolve(projectRoot, 'deployments'))
 const siteFile = resolve(root, `${workspace.name}.site.json`)
@@ -20,12 +20,16 @@ const origin = new URL(site.origin)
 if (origin.origin !== site.origin || origin.protocol !== 'https:') throw new Error('site origin must be an exact HTTPS origin')
 if (!Array.isArray(site.authDomains) || !site.authDomains.every((v: unknown) => typeof v === 'string') ||
   !Array.isArray(site.adminEmails) || !site.adminEmails.every((v: unknown) => typeof v === 'string')) throw new Error('invalid auth policy configuration')
+/** The org's sign-in broker, beside or instead of Google: its issuer, this site's client there, and the org's name for the button. */
+const oaLogin: { issuer: string, clientId: string, name: string } | undefined = site.oaLogin
+if (oaLogin && (typeof oaLogin.issuer !== 'string' || new URL(oaLogin.issuer).protocol !== 'https:' || new URL(oaLogin.issuer).origin !== oaLogin.issuer ||
+  !/^[a-z0-9-]+$/.test(oaLogin.clientId) || typeof oaLogin.name !== 'string' || !oaLogin.name)) throw new Error('oaLogin needs an exact HTTPS issuer origin, a client ID and an org name')
 const configDir = resolve(root, 'generated', `${workspace.name}-site`)
 mkdirSync(configDir, { recursive: true })
 const configFile = resolve(configDir, 'wrangler.json')
 writeFileSync(configFile, JSON.stringify({ name: site.workerName, main: resolve(projectRoot, 'site/worker/index.ts'),
   account_id: workspace.accountId, compatibility_date: '2026-10-01',
-  assets: { directory: resolve(projectRoot, 'site/dist'), binding: 'ASSETS', not_found_handling: 'single-page-application', run_worker_first: ['/api/*'] },
+  assets: { directory: resolve(projectRoot, 'site/dist'), binding: 'ASSETS', not_found_handling: 'single-page-application', run_worker_first: ['/api/*', '/auth/*'] },
   d1_databases: [{ binding: 'AUTH_DB', database_name: site.databaseName, database_id: site.databaseId,
     migrations_dir: resolve(projectRoot, 'node_modules/@open-athena/auth/migrations') },
     ...(workspace.usageDatabaseId ? [{ binding: 'USAGE', database_name: usageDatabaseName(workspace), database_id: workspace.usageDatabaseId }] : [])],
@@ -35,7 +39,8 @@ writeFileSync(configFile, JSON.stringify({ name: site.workerName, main: resolve(
   dev: { port: 6141 },
   vars: { TEAM_DOMAIN: workspace.teamDomain, TEAM_ID: workspace.teamId, PRESENTATION: JSON.stringify(workspace.presentation),
     AUTH_DOMAINS: JSON.stringify(site.authDomains), ADMIN_EMAILS: JSON.stringify(site.adminEmails),
-    AUTH_ORIGINS: JSON.stringify([site.origin, 'http://localhost:6140', 'http://localhost:6141']), GOOGLE_CLIENT_ID: site.googleClientId ?? '' },
+    AUTH_ORIGINS: JSON.stringify([site.origin, 'http://localhost:6140', 'http://localhost:6141']), GOOGLE_CLIENT_ID: site.googleClientId ?? '',
+    ...(oaLogin ? { OA_LOGIN_ISSUER: oaLogin.issuer, OA_LOGIN_CLIENT_ID: oaLogin.clientId } : {}) },
 }, null, 2) + '\n')
 if (action === 'config') { console.log(configFile); process.exit(0) }
 const secrets = readSecrets(workspace)
@@ -65,15 +70,24 @@ if (action === 'create-db') {
   if (secrets.GOOGLE_CLIENT_SECRET) payload.GOOGLE_CLIENT_SECRET = secrets.GOOGLE_CLIENT_SECRET
   if (values['dry-run']) console.log(`would sync ${Object.keys(payload).join(', ')} (values hidden)`)
   else run(['secret', 'bulk'], JSON.stringify(payload))
+} else if (action === 'put-secret') {
+  // One secret, from stdin straight into the Worker: e.g. the broker's `oa-client.mjs create` output as OA_LOGIN_CLIENT_SECRET.
+  const key = positionals[1]
+  if (!key || !/^[A-Z][A-Z0-9_]*$/.test(key)) throw new Error('usage: site -w NAME put-secret KEY < value')
+  const value = readFileSync(0, 'utf8').replace(/\r?\n$/, '')
+  if (!value || /[\r\n]/.test(value)) throw new Error(`${key}: expected one non-empty line on stdin`)
+  if (values['dry-run']) console.log(`would put ${key} (${value.length} chars, value hidden)`)
+  else run(['secret', 'put', key], value)
 } else if (action === 'migrate') {
   if (values['dry-run']) run(['d1', 'migrations', 'list', site.databaseName, '--remote'])
   else run(['d1', 'migrations', 'apply', site.databaseName, '--remote'])
 } else {
-  if (!values['dry-run'] && (!secrets.SESSION_SECRET || !site.googleClientId || !secrets.GOOGLE_CLIENT_SECRET)) {
-    throw new Error('provision site auth before deployment: SESSION_SECRET and dedicated Google client ID/secret')
+  const google = !!(site.googleClientId && secrets.GOOGLE_CLIENT_SECRET)
+  if (!values['dry-run'] && (!secrets.SESSION_SECRET || !(google || oaLogin))) {
+    throw new Error('provision site auth before deployment: SESSION_SECRET, and a dedicated Google client ID/secret or oaLogin (whose OA_LOGIN_CLIENT_SECRET goes in by put-secret)')
   }
   const build = spawnSync('pnpm', ['run', 'site:build'], { cwd: projectRoot, stdio: 'inherit',
-    env: { ...process.env, VITE_GOOGLE_CLIENT_ID: site.googleClientId ?? '' } })
+    env: { ...process.env, VITE_GOOGLE_CLIENT_ID: site.googleClientId ?? '', VITE_OA_LOGIN_NAME: oaLogin?.name ?? '' } })
   if (build.error) throw build.error
   if (build.status !== 0) process.exit(build.status ?? 1)
   run(['deploy', ...(values['dry-run'] ? ['--dry-run'] : [])])

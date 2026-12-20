@@ -50,7 +50,7 @@
   },
   "dependencies": {
     "@floating-ui/react": "^0.27.20",
-    "@open-athena/auth": "github:Open-Athena/auth#be3cdf2a6839a1854036dcfc6afd71ab71aba596",
+    "@open-athena/auth": "github:Open-Athena/auth#4309b306aa8f232dc65a61edb05369b00acc6379",
     "@open-athena/thrds": "github:Open-Athena/thrds#6b342faa3a9a3cbae87b7d8b4231e4493a6f9f75",
     "@resvg/resvg-wasm": "2.6.2",
     "@tanstack/react-query": "^5.104.5",

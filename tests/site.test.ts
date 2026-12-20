@@ -151,3 +151,28 @@ test('Google sign-in never carries a `next` that a browser would read as another
   const cases = ['/\\evil.test', '/\t/evil.test', '//evil.test', '/x/..//evil.test', 'https://evil.test/', '/usage?by=a#b']
   assert.deepEqual(await Promise.all(cases.map(nextFor)), ['/', '/', '/', '/', '/', '/usage?by=a#b'])
 })
+
+test('"Sign in with OA" goes to the configured broker and returns to this origin; failures land on the sign-in page', async () => {
+  const h = harness()
+  const oaEnv = { ...h.env, OA_LOGIN_ISSUER: 'https://login.example.net/', OA_LOGIN_CLIENT_ID: 'example-emoji', OA_LOGIN_CLIENT_SECRET: 'client-secret' } as SiteEnv
+  const get = (path: string, env = oaEnv, gate: typeof h.gate | null = h.gate) => handleRequest(new Request(`https://example.org${path}`), env, gate)
+
+  assert.deepEqual([(await get('/auth/oa', h.env)).status, (await get('/auth/oa/callback', h.env)).status, (await get('/auth/oa', oaEnv, null)).status], [404, 404, 404])
+
+  const start = await get('/auth/oa?next=%2Fusage')
+  const location = new URL(start.headers.get('Location')!)
+  const params = Object.fromEntries(location.searchParams)
+  const sub = await verifySession(params.state, 'synthetic-test-secret', Date.now())
+  assert.deepEqual({ status: start.status, at: `${location.origin}${location.pathname}`, ...params, state: '<state>', nonce: '<nonce>', code_challenge: '<challenge>',
+    next: sub!.split(':').slice(2).join(':'), cache: start.headers.get('Cache-Control'), cookie: start.headers.get('Set-Cookie')!.replace(/=[^;]+/, '=<nonce>') }, {
+    status: 302, at: 'https://login.example.net/oidc/authorize', client_id: 'example-emoji', redirect_uri: 'https://example.org/auth/oa/callback',
+    response_type: 'code', scope: 'openid email profile', state: '<state>', nonce: '<nonce>', code_challenge: '<challenge>', code_challenge_method: 'S256',
+    next: '/usage', cache: 'no-store', cookie: 'oa_login_nonce=<nonce>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600',
+  })
+
+  const landings = await Promise.all(['/auth/oa/callback?error=access_denied', '/auth/oa/callback?code=c&state=forged'].map(async path => {
+    const r = await get(path)
+    return [r.status, r.headers.get('Location'), r.headers.get('Set-Cookie')]
+  }))
+  assert.deepEqual(landings, [[302, '/?error=oa%3Aaccess_denied', null], [302, '/?error=oa%3Abad%20state', null]])
+})

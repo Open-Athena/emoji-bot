@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { AuthGate, SignInPanel, useWhoami } from '@open-athena/auth/react'
+import { AuthGate, OA_BRAND, OaSignInButton, SignInPanel, useWhoami } from '@open-athena/auth/react'
+import '@open-athena/auth/react/ui.css'
 import { ArrowLeft, ArrowUpRight, BarChart3, ChevronDown, ChevronRight, Grid2X2, Hash, ListFilter, LogOut, MessageSquare, Minus, Plus, Search, Smile, X } from 'lucide-react'
 import { boolParam, defStringParam, enumParam, stringParam, tagFilterParam, useUrlStates, type TagFilters } from 'use-prms'
 import { useFloating, useHover, useFocus, useInteractions, FloatingPortal } from '@floating-ui/react'
@@ -204,10 +205,28 @@ function PrivateWorkspace() {
   return <Workspace data={data!} />
 }
 
+/** The org's sign-in broker (login.oa.dev, login.hccs.dev), named at build time by the site config's `oaLogin.name`. */
+const OA_LOGIN_NAME: string = import.meta.env.VITE_OA_LOGIN_NAME ?? ''
+
+/** "Sign in with <org>": the primary way in where a broker is configured, Google then being for guests. A failed broker
+ *  sign-in comes back here as `?error=oa:<reason>`, dropped from where it returns to. */
+function BrokerSignIn({ name }: { name: string }) {
+  const params = new URLSearchParams(location.search)
+  const error = params.get('error')?.match(/^oa:(.*)$/)?.[1]
+  params.delete('error')
+  const next = `${location.pathname}${params.size ? `?${params}` : ''}`
+  return <div className="auth-panel">
+    <p className="auth-title">Sign in to your workspace</p>
+    <OaSignInButton href={`/auth/oa?next=${encodeURIComponent(next)}`} brand={name === 'OA' ? OA_BRAND : { name, mark: <Smile size={20} /> }} />
+    {error && <p className="auth-error">Sign-in with {name} failed ({error}). Try again.</p>}
+    <div className="auth-divider" />
+  </div>
+}
+
 function AuthWorkspace() {
   const { error, refresh } = useWhoami()
   if (error) return <div className="sign-in" role="alert"><Smile size={36} /><h1>Workspace unavailable</h1><p>The authentication service is not available.</p><button onClick={refresh}>Retry</button><br /><a href="/demo">View synthetic demo</a></div>
-  return <AuthGate loading={<div className="loading">Checking access…</div>} signIn={refresh => <div className="sign-in"><Smile size={36} /><h1>Emoji Workspace</h1><SignInPanel title="Sign in to your workspace" googleUrl="/api/auth/google" oneTap={import.meta.env.VITE_GOOGLE_CLIENT_ID ? { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID } : undefined} onSignedIn={() => { refresh(); client.invalidateQueries({ queryKey: ['private'] }) }} classNames={{ root: 'auth-panel', title: 'auth-title', divider: 'auth-divider' }} requestAccess={{ classNames: { form: 'access-form', field: 'access-field', label: 'access-label', input: 'access-input', button: 'access-button', message: 'access-message' } }} /><a href="/demo">View synthetic demo</a></div>}><PrivateWorkspace /></AuthGate>
+  return <AuthGate loading={<div className="loading">Checking access…</div>} signIn={refresh => <div className="sign-in"><Smile size={36} /><h1>Emoji Workspace</h1>{OA_LOGIN_NAME && <BrokerSignIn name={OA_LOGIN_NAME} />}<SignInPanel title={OA_LOGIN_NAME ? false : 'Sign in to your workspace'} googleLabel={OA_LOGIN_NAME ? 'Guests: continue with Google' : undefined} googleUrl="/api/auth/google" oneTap={import.meta.env.VITE_GOOGLE_CLIENT_ID ? { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID } : undefined} onSignedIn={() => { refresh(); client.invalidateQueries({ queryKey: ['private'] }) }} classNames={{ root: 'auth-panel', title: 'auth-title', divider: 'auth-divider' }} requestAccess={{ classNames: { form: 'access-form', field: 'access-field', label: 'access-label', input: 'access-input', button: 'access-button', message: 'access-message' } }} /><a href="/demo">View synthetic demo</a></div>}><PrivateWorkspace /></AuthGate>
 }
 
 function App() {
