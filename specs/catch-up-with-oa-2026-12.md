@@ -1,0 +1,34 @@
+# Catch up with OA: thrds-based threads, and sign-in through login.hccs.dev
+
+Written 2026-12-20 by the OA emoji session (`~/c/oa/emoji`).
+
+`main` here is a strict ancestor of OA's local `main` (remote `l`): 0 ahead, 9 behind, so `git merge --ff-only l/main` takes all of it. OA has deployed everything through `2d5fa3c`; `aca5216` (broker sign-in) is committed there but not yet deployed. None of it is pushed to GitHub yet.
+
+## What arrives
+
+- `8e9bc89`, `c71bff4`, `a4bae13`: rollups list each shortcode once; `timeZone` week/day boundaries and `worker repost`; `person-day` replies use the contributor's badged Slack photo as the sender avatar.
+- `9174920`…`2d5fa3c`: Slack calls and the weekly threads run on `@open-athena/thrds` (`SlackClient`, `syncSlots`, `upsert`). Spec: `specs/done/adopt-thrds-toolkit.md`.
+- `d730bcd`: the unreachable daily-post path is gone (`DIGEST` is required); README usage/site sections match what ships.
+- `aca5216`: the site's "Sign in with <org>" through the org's broker (`oaLogin`), Google kept for guests. Docs: `site/README.md`, "Sign in with the org's broker".
+
+## Deploying the bot
+
+- **State migration is automatic.** The Durable Object converts its v1 digest to v2 (emoji history in `digest`, message IDs and hashes as thrds slot records under `slots/`) on its first request after deploy, keeping the old state as `digest.v1`. Each message keeps its ts and is recorded with the hash of the text it was last sent with, so the first run edits nothing. A v1 `pending` post stops the migration (`Unresolved Slack post for …`): check `worker -w hccs status` first.
+- **History scope.** A run interrupted mid-post finds and adopts its post on the next run by reading channel history: the bot token needs `channels:history` (public channel) or `groups:history` (private). `manifest.json` now lists `channels:history`.
+- **Check after deploying**, as OA did: `worker -w hccs status` shows the same OP and reply ts's as before, and `worker -w hccs run` says "no new emoji".
+
+## Site sign-in through login.hccs.dev
+
+login.hccs.dev (hccs/auth, `~/c/hccs/auth`) is live and refuses anyone outside hudcostreets.org; odo.hccs.dev already uses it.
+
+1. **Allowlist first.** If emoji.hccs.dev's allowlist (`allowed_emails` in its auth D1) or pending requests include outside addresses, keep the Google client: with `oaLogin` set, Google shows as "Guests: continue with Google". OA's allowlist was empty.
+2. **Config:** in `deployments/hccs.site.json`, `"oaLogin": { "issuer": "https://login.hccs.dev", "clientId": "hccs-emoji", "name": "HCCS" }`.
+3. **Register and place the secret** (the secret goes straight from the broker into the Worker):
+   ```bash
+   cd ~/c/hccs/auth/broker && direnv exec . scripts/oa-client.mjs create hccs-emoji --name 'Emoji Workspace' --callback https://emoji.hccs.dev/auth/oa/callback \
+     | pnpm --dir ~/c/hccs/emoji site -w hccs put-secret OA_LOGIN_CLIENT_SECRET
+   ```
+4. **Migrate before deploying:** the auth library bump (`cbd3bc2` → `bf5f9d0`) adds auth migrations 0005–0010. `pnpm site -w hccs migrate -n`, then `migrate`, then `pnpm site -w hccs deploy`.
+5. **Check:** the sign-in page leads with "Sign in with HCCS"; a sign-in round trip returns signed in.
+
+The callback must stay under login.hccs.dev's `CLIENT_REDIRECT_DOMAIN` (`hccs.dev`).
