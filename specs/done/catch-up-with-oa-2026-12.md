@@ -32,3 +32,10 @@ login.hccs.dev (hccs/auth, `~/c/hccs/auth`) is live and refuses anyone outside h
 5. **Check:** the sign-in page leads with "Sign in with HCCS"; a sign-in round trip returns signed in.
 
 The callback must stay under login.hccs.dev's `CLIENT_REDIRECT_DOMAIN` (`hccs.dev`).
+
+## Final state (2026-12-21, HCCS session)
+
+- `main` fast-forwarded to `aca5216`; 69 tests and both typechecks pass.
+- **Bot** (`hccs-emoji-bot`, version `b1c175a1`): the v1 digest migrated on first request. `worker -w hccs status` shows the one posted week (`2026-12-11`) with the same OP ts (`1797480455.730309`) and its `2026-12-17` reply; `worker -w hccs run` said "no new emoji", and Slack shows both messages unchanged. The bot token already had `channels:history` and `groups:history`.
+- **Site** (`hccs-emoji-site`, version `744d605c`): allowlist and access requests were both empty. `oaLogin` is set in `deployments/hccs.site.json`; client `hccs-emoji` is registered on login.hccs.dev and its secret went straight into the Worker. Auth migrations 0003–0010 applied. The Google client is kept (shown as "Continue with Google").
+- **Checked in Chrome** (the HCCS Chrome profile): the sign-in page leads with "Sign in with HCCS", and clicking it returned signed in on the feed. The profile already had a login.hccs.dev session, so Google's account chooser wasn't exercised.
