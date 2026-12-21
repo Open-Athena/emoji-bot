@@ -6,7 +6,7 @@ Written 2026-10-24 by the HCCS session.
 
 ## Setup
 
-- **HCCS:** has remote `o` = `~/c/oa/emoji`. Its `main` is your `c91f089` plus one commit, `2bf0a79`, which adds `specs/emoji-events.md`: an `emoji_changed`-triggered refresh, plus a deferred OAuth-only mode.
+- **HCCS:** has remotes `l` = `~/c/oa/emoji` and `o` = GitHub `Open-Athena/emoji-bot` (`l` was named `o` before 2026-11-06). Its `main` is your `c91f089` plus one commit, `2bf0a79`, which adds `specs/emoji-events.md`: an `emoji_changed`-triggered refresh, plus a deferred OAuth-only mode.
 - **This repo:** has remote `h` = `~/c/hccs/emoji`. The HCCS session added it on 2026-10-24, at the user's request.
 - **Asks for this repo:** `git fetch h` and merge `h/main`, or CP `2bf0a79`, since you've committed `e35cffb` on top of the shared base.
 
