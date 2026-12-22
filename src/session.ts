@@ -20,7 +20,7 @@ function cookieValue(xoxd: string): string {
 }
 
 const BROWSER_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
 
 /**
  * Derive a fresh `xoxc` session token from the durable `d` cookie, by fetching the
@@ -47,6 +47,10 @@ export async function fetchXoxc(teamDomain: string, xoxd: string): Promise<strin
   const html = await res.text()
   const m = html.match(/"api_token"\s*:\s*"(xoxc-[^"]+)"/)
   if (!m) {
+    // Slack serves this page, with or without a cookie, to Chrome versions it no longer supports.
+    if (/browser is not supported/i.test(html)) {
+      throw new Error(`Slack refused the boot page as an unsupported browser (status ${res.status}): update \`BROWSER_UA\` in src/session.ts to a current Chrome`)
+    }
     throw new SessionAuthError(
       `could not extract xoxc from boot page (status ${res.status}; d cookie stale?)`,
     )

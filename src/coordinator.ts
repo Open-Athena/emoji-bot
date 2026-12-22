@@ -3,9 +3,9 @@ import type { SlotState } from '@open-athena/thrds'
 import { durableObjectStore } from '@open-athena/thrds/kv'
 import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
-import { getCreds, listEmoji } from './inventory'
+import { listEmoji, sessionTeam } from './inventory'
 import { botTeamId, slackFor } from './bot'
-import { SessionAuthError, sessionTeamId } from './session'
+import { SessionAuthError } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
 import { DigestState, DigestStatus, LegacyDigestState, bootstrapped, migrateDigest, refileWeeks, syncDigest } from './rollup'
 
@@ -76,7 +76,7 @@ export class DigestCoordinator extends DurableObject<Env> {
       }
       const channel = channelFor(this.env)
       if (!this.env.SLACK_TEAM_ID || await botTeamId(this.env.SLACK_BOT_TOKEN) !== this.env.SLACK_TEAM_ID ||
-        await sessionTeamId(await getCreds(this.env)) !== this.env.SLACK_TEAM_ID) {
+        (await sessionTeam(this.env)).teamId !== this.env.SLACK_TEAM_ID) {
         throw new Error('workspace identity mismatch; refusing to post')
       }
       const presentation = parsePresentation(JSON.parse(this.env.PRESENTATION ?? '{}'))
