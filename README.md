@@ -14,7 +14,7 @@ Observed uploads remain in stored history after deletion. Slack rollups show eac
 
 ## API Limitations
 
-Official [emoji.list] provides names and URLs without upload dates or creators. Rich inventory and avatar uploads use undocumented browser-session endpoints (`emoji.adminList`, `emoji.add`, `emoji.remove`). They require a sensitive user-session cookie that can expire. The session token is minted from the workspace's web page, which Slack refuses to Chrome versions it no longer supports, so `BROWSER_UA` in `src/session.ts` needs an occasional bump; the error says which of the two has gone stale. Review workspace policies before use.
+Official [emoji.list] provides names and URLs without upload dates or creators. Rich inventory and avatar uploads use undocumented browser-session endpoints (`emoji.adminList`, `emoji.add`, `emoji.remove`). They require a sensitive user-session cookie that can expire. Review workspace policies before use.
 
 The software is publicly distributable and self-hostable, but rich history and CRUD are not a turnkey bot-OAuth-only installation. Enterprise Grid offers separate [admin emoji APIs][admin]. No Slack affiliation is implied.
 

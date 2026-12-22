@@ -33,10 +33,12 @@ test('a cached session token Slack has revoked is re-minted from the cookie befo
   assert.deepEqual([...kv], [['xoxc', 'xoxc-new']])
 })
 
-test("Slack's unsupported-browser page is reported as an outdated User-Agent, a signed-out page as a stale cookie", async () => {
+test('a boot page without a token means a stale cookie, even when Slack calls the browser unsupported', async () => {
+  // Slack's unsupported-browser 403 still embeds the token for a signed-in cookie, so its absence is the cookie's fault.
+  const unsupported = "We're very sorry, but your browser is not supported! Please upgrade"
   const page = (status: number, text: string) => withFetch(async () => new Response(`<html><body>${text}</body></html>`, { status }),
-    () => fetchXoxc('test', 'cookie').then(() => undefined, (e: Error) => [e instanceof SessionAuthError, e.message]))
-  assert.deepEqual(await page(403, "We're very sorry, but your browser is not supported! Please upgrade"), [false,
-    'Slack refused the boot page as an unsupported browser (status 403): update `BROWSER_UA` in src/session.ts to a current Chrome'])
+    () => fetchXoxc('test', 'cookie').then(token => token, (e: Error) => [e instanceof SessionAuthError, e.message]))
+  assert.deepEqual(await page(403, `${unsupported}<script>{"api_token":"xoxc-ok"}</script>`), 'xoxc-ok')
+  assert.deepEqual(await page(403, unsupported), [true, 'could not extract xoxc from boot page (status 403; d cookie stale?)'])
   assert.deepEqual(await page(200, 'Sign in to your workspace'), [true, 'could not extract xoxc from boot page (status 200; d cookie stale?)'])
 })
