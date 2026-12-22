@@ -19,7 +19,7 @@ test('a cached session token Slack has revoked is re-minted from the cookie befo
   const calls: string[] = []
   const result = await withFetch(async (input, init) => {
     const url = String(input)
-    if (url === 'https://test.slack.com/') {
+    if (url === 'https://test.slack.com/ssb/redirect') {
       calls.push('boot')
       return new Response('<script>boot_data = {"api_token":"xoxc-new"}</script>')
     }

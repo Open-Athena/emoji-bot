@@ -24,15 +24,16 @@ const BROWSER_UA =
 
 /**
  * Derive a fresh `xoxc` session token from the durable `d` cookie, by fetching the
- * workspace root and extracting the api_token embedded in its boot data. The cookie is
+ * desktop handoff page and extracting the api_token embedded in its boot data. The cookie is
  * the actual login (lives until logout/password change); xoxc tokens can be re-minted
  * from it at will, so it's the only session secret that needs to be stored.
  *
- * Note: the root (which redirects to /ssb/redirect) works, while /customize/emoji 403s
- * a plain fetch — that page applies extra client checks the boot page doesn't.
+ * Note: `/ssb/redirect` (the desktop app's handoff page) embeds the token for any Chrome. The root sends a current
+ * Chrome to the web client (`/client/<team>`), which carries none, and an old one to an "unsupported browser" 403;
+ * /customize/emoji 403s a plain fetch — that page applies extra client checks the boot page doesn't.
  */
 export async function fetchXoxc(teamDomain: string, xoxd: string): Promise<string> {
-  const res = await fetch(`https://${teamDomain}.slack.com/`, {
+  const res = await fetch(`https://${teamDomain}.slack.com/ssb/redirect`, {
     headers: {
       Cookie: `d=${cookieValue(xoxd)}`,
       'User-Agent': BROWSER_UA,
