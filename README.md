@@ -63,6 +63,14 @@ Headshot conflicts owned by others are never removed. Review names and avatar co
 
 Backfill and thread workshopping use [thrds]. Generate a dated snapshot with `pnpm backfill -w my-team -s YYYY-MM-DD -o tmp/backfill.md`, stage privately, review and publish, then bootstrap from the recorded message IDs. Keep snapshots, thread clones, and Gist mirrors private. Do not republish stale drafts over Worker-maintained messages.
 
+Backfill threads are weekly by default. For sparse history, a workspace `history` schedule posts one thread per year or month instead, e.g. yearly before 2026 and monthly after:
+
+```json
+"history": [{ "start": "2022-01-01", "every": "year" }, { "start": "2026-01-01", "every": "month" }]
+```
+
+Each segment runs until the next one starts. A segment's start has to begin a period of its own interval (`year`, `month`, or a configured `week`) and also of the previous segment's interval, so no thread covers only part of its period. The one exception is the last thread, which stops where live tracking begins. `historyStart: DATE` is short for weekly from `DATE`, and `-s` starts the configured schedule later. Only periods with an emoji get a thread. Years and months have no daily replies. The Worker keeps their message current as emoji are replaced or deleted, but never adds to them. A backfill can also join a `worker init` state after weeks have been posted live, if it ends exactly where tracking began. Those earlier weeks stay above it in the channel until `worker repost` moves them below.
+
 Each week is a [thrds-ts] slotted thread (`syncSlots`): the Durable Object keeps every thread's message IDs and content hashes beside the emoji history, and each post carries its week and day in Slack message metadata. A post's intent is saved first; if a run dies mid-post, the next one searches the channel for the tagged message and adopts it, posting again only if it never landed. Edits are resumable. A week message deleted by hand pauses the job and alerts the administrator, rather than being reposted out of order. Quiet polls read inventory and make no Slack calls.
 
 `pnpm dev -w my-team` uses port 6132 and local storage, but real credentials can still write real Slack messages when triggered. Use an isolated test workspace.

@@ -6,13 +6,15 @@ import { handleRequest, type SiteEnv } from '../site/worker/index'
 import { collect, enqueue } from '../src/collector'
 import { d1 } from './d1'
 
-function harness() {
+const PRISTINE = { version: 2, channel: 'CEXAMPLE', since: 123, seen: ['private-state'],
+  weeks: {}, slots: { 'leaderboard:1.0': { slots: {}, pending: { slot: null, hash: 'private intent', at: 1 } } } }
+
+function harness(state: object = PRISTINE) {
   let reads = 0
   const env = {
     TEAM_DOMAIN: 'example', TEAM_ID: 'TEXAMPLE', TRIGGER_KEY: 'private-trigger',
     ASSETS: { fetch: async () => new Response('application shell') },
-    BOT: { fetch: async () => { reads++; return Response.json({ version: 2, channel: 'CEXAMPLE', since: 123, seen: ['private-state'],
-      weeks: {}, slots: { 'leaderboard:1.0': { slots: {}, pending: { slot: null, hash: 'private intent', at: 1 } } } }) } },
+    BOT: { fetch: async () => { reads++; return Response.json(state) } },
     DATA: { list: async () => ({ keys: [], list_complete: true }), get: async () => null },
   } as unknown as SiteEnv
   const gate = createGate({ store: memoryGrantStore(), secret: 'synthetic-test-secret' })
@@ -175,4 +177,21 @@ test('"Sign in with OA" goes to the configured broker and returns to this origin
     return [r.status, r.headers.get('Location'), r.headers.get('Set-Cookie')]
   }))
   assert.deepEqual(landings, [[302, '/?error=oa%3Aaccess_denied', null], [302, '/?error=oa%3Abad%20state', null]])
+})
+
+test('feed lists backfilled years and months among weeks, newest first, under their Slack names', async () => {
+  const e = (name: string, date: string) => ({ name, created: Date.parse(`${date}T12:00:00Z`) / 1000, user_display_name: 'Alice', user_id: 'UALICE',
+    is_alias: 0, alias_for: '', url: '', team_id: 'TEXAMPLE', can_delete: false, synonyms: [] })
+  const op = (ts: string) => ({ slots: {}, parent: { ts, hash: 'h' } })
+  const h = harness({ ...PRISTINE, weeks: { '2026-10-09': { emoji: [e('w', '2026-10-12')] } },
+    periods: { 2025: { emoji: [e('y', '2025-05-05')] }, '2026-10': { emoji: [e('m', '2026-10-01')] } },
+    slots: { 'week:2026-10-09': op('3.0'), 'year:2025': op('1.0'), 'month:2026-10': op('2.0') } })
+  const { token } = await h.gate.mint({ scopes: ['internal'], createdBy: 'test' })
+  const response = await handleRequest(new Request('https://example.org/api/data', { headers: { Authorization: `Bearer ${token}` } }), h.env, h.gate)
+  const { weeks } = await response.json() as { weeks: { date: string, label: string, ts: string, emoji: { name: string }[], days: unknown[] }[] }
+  assert.deepEqual(weeks.map(({ date, label, ts, emoji, days }) => [date, label, ts, emoji.map(x => x.name), days.length]), [
+    ['2026-10-09', 'Week of October 9, 2026', '3.0', ['w'], 0],
+    ['2026-10', 'October 2026', '2.0', ['m'], 0],
+    ['2025', '2025', '1.0', ['y'], 0],
+  ])
 })

@@ -6,8 +6,8 @@ import { CLIENT_OPTIONS } from '../src/bot'
 import { dailyPost, leaderboardPost, pinnedLeaderboardPost } from '../src/formats'
 import { AdminEmoji } from '../src/types'
 import {
-  DigestOptions, DigestState, DigestStatus, LegacyDigestState, bootstrapConflict, emojiKey, isoDate, migrateDigest, postedRecord,
-  refileWeeks, rollupBody, syncDigest, weekKey, weekSender, weekStart, weekThread,
+  DigestOptions, DigestState, DigestStatus, LegacyDigestState, bootstrapped, emojiKey, isoDate, migrateDigest, parseHistory, periodKey,
+  periodThread, postedRecord, refileWeeks, rollupBody, syncDigest, threadSender, weekKey, weekSender, weekStart, weekThread,
 } from '../src/rollup'
 
 const time = (date: string) => Date.parse(date) / 1000
@@ -60,7 +60,7 @@ const refuse = (method: string, error: string) => (call: Call): Reply | undefine
 test('Friday UTC boundaries, including exact midnight', () => {
   assert.deepEqual(['2026-10-08T23:59:59Z', '2026-10-09T00:00:00Z', '2026-10-15T23:59:59Z', '2026-10-16T00:00:00Z']
     .map(t => isoDate(weekStart(time(t)))), ['2026-10-02', '2026-10-09', '2026-10-09', '2026-10-16'])
-  assert.equal(weekSender(time('2026-10-09')), 'Week of October 9')
+  assert.equal(weekSender(time('2026-10-09')), 'Week of October 9, 2026')
 })
 
 test('Monday New York boundaries, across both DST changes', () => {
@@ -138,7 +138,7 @@ test('new rules leave posted UTC weeks alone and split new weeks by local day', 
   const late = emoji('late', '2026-10-13T01:00:00Z') // Monday evening, Oct 12 in New York
   await h.sync([old, late], rules)
   const body = '*1 emoji added*\n\n• Alice — :late:'
-  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 12'], ['post', body, ts(3), '2026-10-12']])
+  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 12, 2026'], ['post', body, ts(3), '2026-10-12']])
 })
 
 test('reposting weeks refiles them under new rules, and an interrupted swap resumes without duplicates', async () => {
@@ -149,9 +149,9 @@ test('reposting weeks refiles them under new rules, and an interrupted swap resu
   const all = [a, b, other]
   await h.sync(all)
   assert.deepEqual(h.writes().map(([, , thread, sender]) => [thread, sender]), [
-    [undefined, 'Week of October 9'], [ts(1), '2026-10-12'],
-    [undefined, 'Week of October 16'], [ts(3), '2026-10-16'],
-    [undefined, 'Week of October 23'], [ts(5), '2026-10-24'],
+    [undefined, 'Week of October 9, 2026'], [ts(1), '2026-10-12'],
+    [undefined, 'Week of October 16, 2026'], [ts(3), '2026-10-16'],
+    [undefined, 'Week of October 23, 2026'], [ts(5), '2026-10-24'],
   ])
   const before = h.status()
   const rules = { weekStartsOn: 1, timeZone: 'America/New_York' }
@@ -174,7 +174,7 @@ test('reposting weeks refiles them under new rules, and an interrupted swap resu
   await h.sync(all, rules)
   assert.deepEqual(h.writes(), [
     ['remove', ts(4)], ['remove', ts(3)],
-    ['post', '*2 emoji added*\n\n• Alice — :a:\n• Bob — :b:', undefined, 'Week of October 12'],
+    ['post', '*2 emoji added*\n\n• Alice — :a:\n• Bob — :b:', undefined, 'Week of October 12, 2026'],
     ['post', '*1 emoji added*\n\n• Alice — :a:', ts(7), '2026-10-12'],
     ['post', '*1 emoji added*\n\n• Bob — :b:', ts(7), '2026-10-15'],
   ])
@@ -192,7 +192,7 @@ test('new OP and daily reply, then a quiet rerun makes no Slack calls and change
   const one = emoji('one', '2026-10-09T10:00:00Z')
   assert.equal(await h.sync([one]), 'posted 1 new emoji in weekly threads')
   assert.deepEqual(h.writes(), [
-    ['post', '*1 emoji added*\n\n• Alice — :one:', undefined, 'Week of October 9'],
+    ['post', '*1 emoji added*\n\n• Alice — :one:', undefined, 'Week of October 9, 2026'],
     ['post', '*1 emoji added*\n\n• Alice — :one:', ts(1), '2026-10-09'],
   ])
   const status = h.status()
@@ -235,7 +235,7 @@ test('next day adds a reply; next week adds a new root', async () => {
   assert.deepEqual(h.writes(), [
     ['edit', ts(1), '*2 emoji added*\n\n• Alice — :one: :two:'],
     ['post', '*1 emoji added*\n\n• Alice — :two:', ts(1), '2026-10-10'],
-    ['post', '*1 emoji added*\n\n• Alice — :three:', undefined, 'Week of October 16'],
+    ['post', '*1 emoji added*\n\n• Alice — :three:', undefined, 'Week of October 16, 2026'],
     ['post', '*1 emoji added*\n\n• Alice — :three:', ts(4), '2026-10-16'],
   ])
 })
@@ -325,7 +325,7 @@ test('a post that never landed is sent once more', async () => {
   h.reset()
   await h.sync(rows)
   assert.deepEqual(h.slack.calls.map(c => c.method), ['auth.test', 'conversations.history', 'chat.postMessage', 'chat.postMessage'])
-  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 9'], ['post', body, ts(1), '2026-10-09']])
+  assert.deepEqual(h.writes(), [['post', body, undefined, 'Week of October 9, 2026'], ['post', body, ts(1), '2026-10-09']])
 })
 
 test('a day reply adopted after a crash stays one reply when `person-day` is on', async () => {
@@ -431,27 +431,105 @@ test('an unconfigured run never edits a saved pinned target; a new target is exp
   assert.deepEqual(h.writes(), [['edit', 'new-pin', `*0 custom emoji* all-time, from 0 people${LEADERBOARD}`]])
 })
 
-test('bootstrap replaces only a pristine from-now state ending where the backfill does', () => {
+test('a backfill joins a from-now state once, beside weeks posted live since', () => {
   const init: DigestStatus = { version: 2, channel: 'C', since: 100, seen: ['a'], weeks: {}, slots: {} }
-  const backfill: DigestStatus = { ...init, seen: ['a', 'b'], weeks: { '2026-01-02': { emoji: [] } },
-    slots: { [weekThread('2026-01-02')]: { slots: {}, parent: { ts: '1.0', hash: 'x' } } } }
+  const early = { ...emoji('early', '2026-01-02'), created: 50 }
+  const backfill: DigestStatus = { ...init, seen: ['a', 'b'], weeks: { '2026-01-02': { emoji: [early] } },
+    periods: { 2025: { emoji: [early] } }, slots: {
+      [weekThread('2026-01-02')]: { slots: {}, parent: { ts: '1.0', hash: 'x' } },
+      [periodThread('2025')]: { slots: {}, parent: { ts: '0.5', hash: 'y' } },
+    } }
+  const pin = { 'leaderboard:3.0': { slots: {}, parent: { ts: '3.0', hash: 'l' } } }
+  const live = { ...init, seen: ['a', 'c'], weeks: { '2026-10-23': { emoji: [{ ...early, name: 'late', created: 150 }] } },
+    slots: { ...pin, [weekThread('2026-10-23')]: { slots: {}, parent: { ts: '4.0', hash: 'z' } } } }
+  assert.deepEqual(bootstrapped(live, backfill), {
+    ...live, seen: ['a', 'c', 'b'], weeks: { ...live.weeks, ...backfill.weeks }, periods: backfill.periods,
+    slots: { ...live.slots, ...backfill.slots },
+  })
+  const merged = bootstrapped(init, backfill) as DigestStatus
   assert.deepEqual([
-    bootstrapConflict(undefined, backfill),
-    bootstrapConflict(init, backfill),
-    bootstrapConflict({ ...init, weeks: { '2026-10-23': { emoji: [] } } }, backfill),
-    bootstrapConflict({ ...init, slots: { [weekThread('2026-10-23')]: { slots: {} } } }, backfill),
-    bootstrapConflict({ ...init, slots: { 'leaderboard:3.0': { slots: {}, parent: { ts: '3.0', hash: 'l' } } } }, backfill),
-    bootstrapConflict({ ...init, channel: 'D' }, backfill),
-    bootstrapConflict({ ...init, since: 99 }, backfill),
+    bootstrapped(undefined, backfill) === backfill,
+    bootstrapped(undefined, init) === init,
+    bootstrapped(init, init),
+    bootstrapped(merged, { ...backfill, weeks: {}, slots: {} }),
+    bootstrapped({ ...init, weeks: { '2026-01-02': { emoji: [] } } }, backfill),
+    bootstrapped({ ...init, slots: { [periodThread('2025')]: { slots: {} } } }, backfill),
+    bootstrapped({ ...init, channel: 'D' }, backfill),
+    bootstrapped({ ...init, since: 99 }, backfill),
   ], [
-    undefined,
-    undefined,
-    'already bootstrapped: weeks already posted',
-    'already bootstrapped: weeks already posted',
-    undefined,
+    true,
+    true,
+    'already bootstrapped',
+    'already bootstrapped: history already posted',
+    'already bootstrapped: week:2026-01-02 already tracked',
+    'already bootstrapped: year:2025 already tracked',
     'already bootstrapped: different channel',
     'already bootstrapped: since 99 != 100',
   ])
+})
+
+test('history schedules: periods by local date, starts on boundaries of both neighboring intervals', () => {
+  const ny = { weekStartsOn: 1, timeZone: 'America/New_York' }
+  assert.deepEqual(['2026-01-01T04:59:59Z', '2026-01-01T05:00:00Z', '2026-03-01T04:59:59Z', '2026-03-01T05:00:00Z'].map(t =>
+    [periodKey(time(t), 'year', ny), periodKey(time(t), 'month', ny), periodKey(time(t), 'week', ny)]), [
+    ['2025', '2025-12', '2025-12-29'],
+    ['2026', '2026-01', '2025-12-29'],
+    ['2026', '2026-02', '2026-02-23'],
+    ['2026', '2026-03', '2026-02-23'],
+  ])
+  assert.deepEqual(['2025', '2026-03', '2026-10-09'].map(threadSender), ['2025', 'March 2026', 'Week of October 9, 2026'])
+  assert.deepEqual(parseHistory([{ start: '2022-01-01', every: 'year' }, { start: '2026-01-01', every: 'month' }, { start: '2027-01-01', every: 'week' }]),
+    [{ start: '2022-01-01', every: 'year' }, { start: '2026-01-01', every: 'month' }, { start: '2027-01-01', every: 'week' }])
+  const refusal = (history: unknown, weekStartsOn?: number) => {
+    try {
+      parseHistory(history, weekStartsOn)
+      return undefined
+    } catch (e) {
+      return (e as Error).message
+    }
+  }
+  assert.deepEqual([
+    refusal([]),
+    refusal([{ start: '2026-02-30', every: 'month' }]),
+    refusal([{ start: '2026-01-01', every: 'day' }]),
+    refusal([{ start: '2026-02-01', every: 'year' }]),
+    refusal([{ start: '2026-01-02', every: 'week' }], 1),
+    refusal([{ start: '2026-01-01', every: 'month' }, { start: '2026-01-01', every: 'week' }]),
+    refusal([{ start: '2025-01-01', every: 'year' }, { start: '2026-03-01', every: 'month' }]),
+    refusal([{ start: '2026-01-01', every: 'month' }, { start: '2026-10-02', every: 'week' }]),
+    refusal([{ start: '2026-01-01', every: 'month' }, { start: '2026-05-01', every: 'week' }]),
+  ], [
+    'history must be a non-empty list of { start, every }',
+    'history[0]: invalid start 2026-02-30',
+    'history[0]: every must be one of year, month, week',
+    'history[0]: 2026-02-01 does not start a year',
+    'history[0]: 2026-01-02 does not start a week',
+    'history[1]: starts must increase',
+    'history[1]: 2026-03-01 does not start a year',
+    'history[1]: 2026-10-02 does not start a month',
+    undefined, // a Friday, so both a month and a (Friday-start) week begin
+  ])
+})
+
+test('backfilled years and months are adopted silently, then kept current as their emoji change', async () => {
+  const a = emoji('a', '2025-03-04'), b = emoji('b', '2026-02-10', 'Bob'), b2 = emoji('b2', '2026-02-11', 'Bob')
+  const status = empty()
+  status.seen = [a, b, b2].map(emojiKey)
+  status.periods = { 2025: { emoji: [a] }, '2026-02': { emoji: [b, b2] } }
+  status.slots[periodThread('2025')] = { channel: 'C', parent: postedRecord(periodThread('2025'), null, 'year-op', rollupBody([a])), slots: {} }
+  status.slots[periodThread('2026-02')] = { channel: 'C', parent: postedRecord(periodThread('2026-02'), null, 'month-op', rollupBody([b, b2])), slots: {} }
+  const h = harness(status, [{ ts: 'year-op', text: rollupBody([a]), bot_id: 'B_BOT' }, { ts: 'month-op', text: rollupBody([b, b2]), bot_id: 'B_BOT' }])
+  assert.equal(await h.sync([a, b, b2]), 'no new emoji')
+  assert.deepEqual(h.slack.calls, [])
+  assert.deepEqual(h.status(), status)
+  await h.sync([a, b2])
+  assert.deepEqual(h.writes(), [['edit', 'month-op', '*1 emoji added*\n\n• Bob — :b2:']])
+  assert.deepEqual(h.state().periods!['2026-02'].emoji.map(e => [e.name, e.unavailable ?? null]), [['b', 'deleted'], ['b2', null]])
+  h.reset()
+  const c = emoji('c', '2026-10-12')
+  await h.sync([a, b2, c])
+  assert.deepEqual(Object.keys(h.state().weeks), ['2026-10-09'])
+  assert.deepEqual(h.posts().map(([, thread, sender]) => [thread, sender]), [[undefined, 'Week of October 9, 2026'], [ts(1), '2026-10-12']])
 })
 
 test('person-day replies post per contributor under their name and avatar; days already posted stay single replies', async () => {

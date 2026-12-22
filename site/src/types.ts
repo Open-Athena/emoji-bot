@@ -6,7 +6,8 @@ export interface SiteData {
   teamDomain: string
   channel: string
   presentation: Presentation
-  weeks: { date: string, ts?: string, emoji: AdminEmoji[], days: { date: string, ts: string, emoji: AdminEmoji[] }[] }[]
+  /** Feed threads, newest first: weeks (`date` is their first day) and backfilled years/months (`date` is `YYYY`/`YYYY-MM`). */
+  weeks: { date: string, label: string, ts?: string, emoji: AdminEmoji[], days: { date: string, ts: string, emoji: AdminEmoji[] }[] }[]
   catalog: AdminEmoji[]
   observedAt: string | null
 }

@@ -1,6 +1,6 @@
 import { hasScope, type Gate } from '@open-athena/auth'
 import { OA_CALLBACK_PATH, OA_START_PATH, oaCallback, oaLoginOptions, oaStart, type OaLoginEnv } from '@open-athena/auth/oa-login'
-import { localDate, weekThread, type DigestStatus } from '../../src/rollup'
+import { localDate, periodThread, threadSender, weekThread, type DigestStatus } from '../../src/rollup'
 import type { SiteData } from '../src/types'
 import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows } from '../../src/usage'
 import { status as collectorStatus } from '../../src/collector'
@@ -51,19 +51,23 @@ export async function dataset(env: SiteEnv): Promise<SiteData> {
   if (!response.ok) throw new Error('feed unavailable')
   const state: DigestStatus | null = await response.json()
   if (!state) throw new Error('feed not initialized')
-  const weeks = Object.entries(state.weeks).sort(([a], [b]) => b.localeCompare(a)).map(([date, week]) => {
+  const weeks = Object.entries(state.weeks).map(([date, week]) => {
     const thread = state.slots[weekThread(date)]
     return {
-      date, ts: thread?.parent?.ts, emoji: week.emoji,
+      date, label: threadSender(date), ts: thread?.parent?.ts, emoji: week.emoji,
       days: Object.entries(thread?.slots ?? {}).sort(([a], [b]) => b.localeCompare(a)).map(([key, day]) => {
         const [date, user] = key.split('/')
         return { date, ts: day.ts, emoji: week.emoji.filter(e => localDate(e.created, week.timeZone) === date && (!user || e.user_id === user)) }
       }),
     }
   })
+  // Backfilled years and months; their keys sort among week dates by start (`2026-10` < `2026-10-02`).
+  const periods = Object.entries(state.periods ?? {}).map(([key, period]) =>
+    ({ date: key, label: threadSender(key), ts: state.slots[periodThread(key)]?.parent?.ts, emoji: period.emoji, days: [] }))
+  const threads = [...weeks, ...periods].sort((a, b) => b.date.localeCompare(a.date))
   const { catalog, latest } = await latestCatalog(env)
   return { teamDomain: env.TEAM_DOMAIN, channel: state.channel, presentation: JSON.parse(env.PRESENTATION ?? '{}'),
-    weeks, catalog, observedAt: latest?.slice('snapshots/'.length) ?? null }
+    weeks: threads, catalog, observedAt: latest?.slice('snapshots/'.length) ?? null }
 }
 
 /** Day bounds (`YYYY-MM-DD`, UTC, `until` inclusive) as message-ts strings. */

@@ -7,7 +7,7 @@ import { getCreds, listEmoji } from './inventory'
 import { botTeamId, slackFor } from './bot'
 import { SessionAuthError, sessionTeamId } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
-import { DigestState, DigestStatus, LegacyDigestState, bootstrapConflict, migrateDigest, refileWeeks, syncDigest } from './rollup'
+import { DigestState, DigestStatus, LegacyDigestState, bootstrapped, migrateDigest, refileWeeks, syncDigest } from './rollup'
 
 /** Slot state keys: `slots/<thread key>`, one per thread, beside the digest's `digest`. */
 const SLOTS = 'slots/'
@@ -49,12 +49,13 @@ export class DigestCoordinator extends DurableObject<Env> {
       const path = new URL(req.url).pathname
       if (path === '/bootstrap' && req.method === 'POST') {
         const next = await req.json<DigestStatus>()
-        if (next.version !== 2 || next.channel !== channelFor(this.env) || !Array.isArray(next.seen) || !next.weeks || !next.slots || !Number.isFinite(next.since)) {
+        if (next.version !== 2 || next.channel !== channelFor(this.env) || !Array.isArray(next.seen) || !next.weeks || !next.slots ||
+          !Number.isFinite(next.since) || (next.periods !== undefined && (!next.periods || typeof next.periods !== 'object'))) {
           return new Response('invalid bootstrap', { status: 400 })
         }
-        const conflict = bootstrapConflict(await this.status(), next)
-        if (conflict) return new Response(conflict, { status: 409 })
-        await this.save(next)
+        const state = bootstrapped(await this.status(), next)
+        if (typeof state === 'string') return new Response(state, { status: 409 })
+        await this.save(state)
         return new Response('bootstrapped\n')
       }
       if (path === '/status') return Response.json(await this.status() ?? null)

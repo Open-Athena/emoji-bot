@@ -28,6 +28,17 @@ test('workspace validation and deployment bindings are explicit and independent'
   assert.throws(() => deploymentConfig(parseWorkspace({ ...base, channel: undefined }, '/project')), { message: 'workspace requires channel before deployment' })
 })
 
+test('history schedules: explicit segments, `historyStart` as weekly shorthand, never both', () => {
+  const history = [{ start: '2022-01-01', every: 'year' }, { start: '2026-01-01', every: 'month' }]
+  assert.deepEqual([
+    parseWorkspace(base, '/project').history,
+    parseWorkspace({ ...base, history }, '/project').history,
+    parseWorkspace({ ...base, weekStartsOn: 1, historyStart: '2026-08-03' }, '/project').history,
+  ], [undefined, history, [{ start: '2026-08-03', every: 'week' }]])
+  assert.throws(() => parseWorkspace({ ...base, history, historyStart: '2026-08-07' }, '/project'), { message: 'set history or historyStart, not both' })
+  assert.throws(() => parseWorkspace({ ...base, historyStart: '2026-08-03' }, '/project'), { message: 'history[0]: 2026-08-03 does not start a week' })
+})
+
 test('workspace secret files win over ambient credentials and team mismatches fail closed', async () => {
   mkdirSync('tmp', { recursive: true })
   const root = mkdtempSync(resolve('tmp/workspace-test-'))

@@ -4,7 +4,7 @@ import { memoryStore, toMsg, type SlotClient } from '@open-athena/thrds'
 import { loadCreds, loadSetting } from './creds'
 import { loadWorkspace } from './workspace'
 import { adminList } from '../src/session'
-import { DigestStatus, emojiKey, refileWeeks, syncDigest, weekThread } from '../src/rollup'
+import { DigestStatus, emojiKey, periodThread, refileWeeks, syncDigest, weekThread } from '../src/rollup'
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   'dry-run': { type: 'boolean', short: 'n', default: false },
@@ -81,6 +81,7 @@ if (action === 'status') {
       const thread = state.slots[weekThread(key)]
       return [key, { op: thread?.parent?.ts, days: Object.keys(thread?.slots ?? {}) }]
     })),
+    periods: Object.fromEntries(Object.keys(state.periods ?? {}).sort().map(key => [key, state.slots[periodThread(key)]?.parent?.ts])),
     leaderboard: threads.filter(([key]) => key.startsWith('leaderboard:')).map(([, t]) => t.parent?.ts),
     pending: threads.filter(([, t]) => t.pending).map(([key, t]) => `${key}/${t.pending!.slot ?? 'OP'}`),
     deleting: state.deleting ?? [] } : null, null, 2))
