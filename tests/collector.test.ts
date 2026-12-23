@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { collect, enqueue, inlineEmoji, RateLimited, status, type SlackMessage } from '../src/collector'
+import { DatabaseSync } from 'node:sqlite'
+import { collect, enqueue, inlineEmoji, PENDING_THREAD_COUNT, PENDING_THREADS, RateLimited, status, type SlackMessage } from '../src/collector'
 import { toTs } from '../src/intervals'
 import { d1 } from './d1'
 
@@ -202,4 +203,36 @@ test('a rate limit pauses collection until Retry-After elapses', async () => {
   fake.limit(false)
   assert.equal((await collect(db, fake.slack, { now: now + 60, budget: 100 })).stopped, 'paused')
   assert.equal((await collect(db, fake.slack, { now: now + 91, budget: 100 })).stopped, 'idle')
+})
+
+/** 3,000 threads, 5 of them pending: 3 never scanned, 2 with replies since their last scan. */
+function pendingFixture() {
+  const db = d1()
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 2999)
+    INSERT INTO threads (channel, thread_ts, latest_reply, scanned_reply)
+    SELECT 'C1', printf('%d.000100', 1700000000 + i), printf('%d.000100', 1700000000 + i), printf('%d.000100', 1700000000 + i) FROM n`)
+  db.exec(`UPDATE threads SET scanned_reply = NULL WHERE thread_ts IN ('1700000100.000100', '1700002000.000100', '1700002999.000100')`)
+  db.exec(`UPDATE threads SET latest_reply = '1800000000.000100' WHERE thread_ts = '1700000500.000100'`)
+  db.exec(`UPDATE threads SET latest_reply = '1700003500.000100' WHERE thread_ts = '1700001000.000100'`)
+  return db
+}
+const PENDING = ['1700000500.000100', '1700001000.000100', '1700002999.000100', '1700002000.000100', '1700000100.000100']
+  .map(thread_ts => ({ channel: 'C1', thread_ts }))
+
+test('pending threads, and their count, come from the `threads_pending` partial index, newest reply first', async () => {
+  const db = pendingFixture()
+  assert.deepEqual(db.plan(PENDING_THREADS), ['SCAN threads USING INDEX threads_pending'])
+  assert.deepEqual(db.plan(PENDING_THREAD_COUNT), ['SCAN threads USING COVERING INDEX threads_pending'])
+  assert.deepEqual(db.scan(PENDING_THREADS).results.map(r => ({ ...r })), PENDING)
+  assert.equal((await status(db.d1)).pendingThreads, 5)
+})
+
+const hasStat = typeof (new DatabaseSync(':memory:').prepare('SELECT 1') as { stat?: unknown }).stat === 'function'
+test('reading pending threads reads the pending rows, not the whole table', { skip: !hasStat && 'needs a Node whose StatementSync has stat()' }, () => {
+  const db = pendingFixture()
+  assert.equal(db.scan(PENDING_THREADS).steps, PENDING.length - 1)
+  assert.equal(db.scan(PENDING_THREAD_COUNT).steps, PENDING.length - 1)
+  db.exec('DROP INDEX threads_pending')
+  assert.deepEqual(db.plan(PENDING_THREADS), ['SCAN threads', 'USE TEMP B-TREE FOR ORDER BY'])
+  assert.equal(db.scan(PENDING_THREADS).steps, 3000 - 1)
 })

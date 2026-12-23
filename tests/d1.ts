@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 /** Minimal D1 over node:sqlite, with the real migration. */
 export function d1() {
@@ -21,5 +21,20 @@ export function d1() {
       try { const out = stmts.map(s => s.runSync()); db.exec('COMMIT'); return out } catch (e) { db.exec('ROLLBACK'); throw e }
     },
   }
-  return { d1: api as unknown as D1Database, rows: (sql: string, ...p: any[]) => db.prepare(sql).all(...p) as any[] }
+  return {
+    d1: api as unknown as D1Database,
+    rows: (sql: string, ...p: any[]) => db.prepare(sql).all(...p) as any[],
+    exec: (sql: string) => db.exec(sql),
+    /** `EXPLAIN QUERY PLAN` details, one per step. */
+    plan: (sql: string) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(r => r.detail as string),
+    /**
+     * Results plus SQLite's full-scan step count, a proxy for D1's `rows_read`: a scan of n rows steps n - 1 times.
+     * `steps` is undefined on Nodes whose `StatementSync` lacks `stat` (added after 24).
+     */
+    scan: (sql: string, ...p: any[]) => {
+      const stmt = db.prepare(sql) as StatementSync & { stat?: (counter: string) => number }
+      const results = stmt.all(...p) as any[]
+      return { results, steps: stmt.stat?.('fullscanStep') }
+    },
+  }
 }

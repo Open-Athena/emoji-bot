@@ -9,6 +9,10 @@ const CHANNEL_LIST_EVERY = 3600
 const REFRESH_EVERY = 3600
 const REFRESH_WINDOW = 7 * 86400
 const LOCK_SECONDS = 120
+/** Threads with unscanned replies. The `threads_pending` partial index has this exact WHERE; SQLite uses it only for a matching predicate. */
+const PENDING_THREAD = 'scanned_reply IS NULL OR scanned_reply < latest_reply'
+export const PENDING_THREADS = `SELECT channel, thread_ts FROM threads WHERE ${PENDING_THREAD} ORDER BY latest_reply DESC LIMIT 100`
+export const PENDING_THREAD_COUNT = `SELECT COUNT(*) AS n FROM threads WHERE ${PENDING_THREAD}`
 
 export class RateLimited extends Error {
   constructor(public retryAfter: number) { super(`rate limited for ${retryAfter}s`) }
@@ -290,8 +294,7 @@ async function refresh(run: Run) {
 }
 
 async function scanThreads(run: Run) {
-  const pending = (await run.db.prepare(`SELECT channel, thread_ts FROM threads WHERE scanned_reply IS NULL OR scanned_reply < latest_reply
-    ORDER BY latest_reply DESC LIMIT 100`).all<{ channel: string, thread_ts: string }>()).results
+  const pending = (await run.db.prepare(PENDING_THREADS).all<{ channel: string, thread_ts: string }>()).results
   for (const t of pending) await scanThread(run, t.channel, t.thread_ts)
 }
 
@@ -389,7 +392,7 @@ export async function status(db: D1Database) {
   const channels = (await db.prepare(`SELECT c.id, c.name, c.is_ext_shared, c.host_team, c.refreshed_at,
     (SELECT COUNT(*) FROM messages m WHERE m.channel = c.id) AS messages FROM channels c ORDER BY c.name`).all<any>()).results
   const jobs = (await db.prepare('SELECT * FROM jobs ORDER BY id').all<JobRow & { created_at: string, completed_at: string | null }>()).results
-  const pendingThreads = (await db.prepare('SELECT COUNT(*) AS n FROM threads WHERE scanned_reply IS NULL OR scanned_reply < latest_reply').first<{ n: number }>())!.n
+  const pendingThreads = (await db.prepare(PENDING_THREAD_COUNT).first<{ n: number }>())!.n
   return {
     lastRun: JSON.parse(await getMeta(db, 'last_run') ?? 'null'),
     pausedUntil: Number(await getMeta(db, 'paused_until') ?? 0) || null,
