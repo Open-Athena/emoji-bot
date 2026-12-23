@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { SlotState } from '@open-athena/thrds'
 import { durableObjectStore } from '@open-athena/thrds/kv'
+import { OutageStore, noteFailure, noteRecovery } from './alert'
 import { avatarUrl } from './avatar'
 import { Env, channelFor } from './env'
 import { listEmoji, sessionTeam } from './inventory'
 import { botTeamId, slackFor } from './bot'
-import { SessionAuthError } from './session'
 import { parsePresentation, timeZone, weekDay } from './presentation'
 import { DigestState, DigestStatus, LegacyDigestState, bootstrapped, migrateDigest, refileWeeks, syncDigest } from './rollup'
 
@@ -14,6 +14,12 @@ const SLOTS = 'slots/'
 
 export class DigestCoordinator extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve()
+
+  private outages: OutageStore = {
+    get: () => this.ctx.storage.get('outage'),
+    put: outage => this.ctx.storage.put('outage', outage),
+    clear: async () => { await this.ctx.storage.delete('outage') },
+  }
 
   private async status(): Promise<DigestStatus | undefined> {
     const state = await this.ctx.storage.get<DigestState>('digest')
@@ -91,16 +97,13 @@ export class DigestCoordinator extends DurableObject<Env> {
         presentation, ...rules, avatarUrl: id => avatarUrl(this.env, id),
         leaderboardTs: this.env.LEADERBOARD_CHANNEL === channel ? this.env.LEADERBOARD_TS : undefined,
       })
+      // The run itself succeeded; a failure to mark the alert resolved is only logged.
+      await noteRecovery(this.outages, slackFor(this.env.SLACK_BOT_TOKEN), result).catch(e => console.error('outage alert not resolved:', e))
       return new Response(`${result}\n`)
     } catch (error) {
-      const lastAlert = await this.ctx.storage.get<number>('lastAlert') ?? 0
-      if (Date.now() - lastAlert > 86400000) {
-        const fix = error instanceof SessionAuthError
-          ? 'The session cookie is stale: re-extract the `d` cookie into the secrets file and run `pnpm workspace sync-secrets`.'
-          : 'Check the Worker logs and authenticated /status before retrying.'
-        await slackFor(this.env.SLACK_BOT_TOKEN, this.env.ADMIN_USER_ID).post(`Emoji digest paused after an error (\`${(error as Error).message}\`). ${fix}`)
-        await this.ctx.storage.put('lastAlert', Date.now())
-      }
+      // The run's own error is what the caller needs; one from alerting about it is logged beside it.
+      await noteFailure(this.outages, slackFor(this.env.SLACK_BOT_TOKEN), this.env.ADMIN_USER_ID, error as Error)
+        .catch(e => console.error('outage alert failed:', e))
       throw error
     } finally {
       release()

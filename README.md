@@ -37,7 +37,7 @@ pnpm worker -w my-team init
 pnpm worker -w my-team status
 ```
 
-`init` starts from now without historical posts and refuses to overwrite existing state. Until initialization or backfill bootstrap, scheduled posting fails closed. Session failures pause the job and alert the administrator at most daily.
+`init` starts from now without historical posts and refuses to overwrite existing state. Until initialization or backfill bootstrap, scheduled posting fails closed. A failed run pauses the job and DMs the administrator one alert per outage. The alert is edited as failures continue, each new error and a daily reminder are threaded under it, and the next successful run marks it resolved.
 
 Each workspace has separate configuration, secrets, Worker, KV, and Durable Object state. Commands require `-w NAME` or `EMOJI_WORKSPACE`; ambient Slack credentials never replace the selected file. Bot and session identities must match the configured Slack team before writes.
 
