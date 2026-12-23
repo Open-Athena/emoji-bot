@@ -2,14 +2,14 @@
 
 Written 2026-12-20 by the OA emoji session (`~/c/oa/emoji`).
 
-`main` here is a strict ancestor of OA's local `main` (remote `l`): 0 ahead, 9 behind, so `git merge --ff-only l/main` takes all of it. OA has deployed everything through `2d5fa3c`; `aca5216` (broker sign-in) is committed there but not yet deployed. None of it is pushed to GitHub yet.
+`main` here is a strict ancestor of OA's local `main` (remote `l`): 0 ahead, 9 behind, so `git merge --ff-only l/main` takes all of it. OA has deployed everything through `09cb907`; `431113c` (broker sign-in) is committed there but not yet deployed. None of it is pushed to GitHub yet.
 
 ## What arrives
 
-- `8e9bc89`, `c71bff4`, `a4bae13`: rollups list each shortcode once; `timeZone` week/day boundaries and `worker repost`; `person-day` replies use the contributor's badged Slack photo as the sender avatar.
-- `9174920`…`2d5fa3c`: Slack calls and the weekly threads run on `@open-athena/thrds` (`SlackClient`, `syncSlots`, `upsert`). Spec: `specs/done/adopt-thrds-toolkit.md`.
-- `d730bcd`: the unreachable daily-post path is gone (`DIGEST` is required); README usage/site sections match what ships.
-- `aca5216`: the site's "Sign in with <org>" through the org's broker (`oaLogin`), Google kept for guests. Docs: `site/README.md`, "Sign in with the org's broker".
+- `41c78c5`, `b1b92d7`, `077b6f6`: rollups list each shortcode once; `timeZone` week/day boundaries and `worker repost`; `person-day` replies use the contributor's badged Slack photo as the sender avatar.
+- `509cc51`…`09cb907`: Slack calls and the weekly threads run on `@open-athena/thrds` (`SlackClient`, `syncSlots`, `upsert`). Spec: `specs/done/adopt-thrds-toolkit.md`.
+- `bd6e0d1`: the unreachable daily-post path is gone (`DIGEST` is required); README usage/site sections match what ships.
+- `431113c`: the site's "Sign in with <org>" through the org's broker (`oaLogin`), Google kept for guests. Docs: `site/README.md`, "Sign in with the org's broker".
 
 ## Deploying the bot
 
@@ -35,7 +35,7 @@ The callback must stay under login.hccs.dev's `CLIENT_REDIRECT_DOMAIN` (`hccs.de
 
 ## Final state (2026-12-21, HCCS session)
 
-- `main` fast-forwarded to `aca5216`; 69 tests and both typechecks pass.
+- `main` fast-forwarded to `431113c`; 69 tests and both typechecks pass.
 - **Bot** (`hccs-emoji-bot`, version `b1c175a1`): the v1 digest migrated on first request. `worker -w hccs status` shows the one posted week (`2026-12-11`) with the same OP ts (`1797480455.730309`) and its `2026-12-17` reply; `worker -w hccs run` said "no new emoji", and Slack shows both messages unchanged. The bot token already had `channels:history` and `groups:history`.
 - **Site** (`hccs-emoji-site`, version `744d605c`): allowlist and access requests were both empty. `oaLogin` is set in `deployments/hccs.site.json`; client `hccs-emoji` is registered on login.hccs.dev and its secret went straight into the Worker. Auth migrations 0003–0010 applied. The Google client is kept (shown as "Continue with Google").
 - **Checked in Chrome** (the HCCS Chrome profile): the sign-in page leads with "Sign in with HCCS", and clicking it returned signed in on the feed. The profile already had a login.hccs.dev session, so Google's account chooser wasn't exercised.
