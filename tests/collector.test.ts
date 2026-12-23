@@ -219,10 +219,13 @@ function pendingFixture() {
 const PENDING = ['1700000500.000100', '1700001000.000100', '1700002999.000100', '1700002000.000100', '1700000100.000100']
   .map(thread_ts => ({ channel: 'C1', thread_ts }))
 
+/** SQLite 3.51 (Node 22) and 3.55 (Node 26) disagree on which of these two scans they call `COVERING`; both read the index. */
+const indexScan = (plan: string[]) => plan.map(step => step.replace('USING COVERING INDEX', 'USING INDEX'))
+
 test('pending threads, and their count, come from the `threads_pending` partial index, newest reply first', async () => {
   const db = pendingFixture()
-  assert.deepEqual(db.plan(PENDING_THREADS), ['SCAN threads USING INDEX threads_pending'])
-  assert.deepEqual(db.plan(PENDING_THREAD_COUNT), ['SCAN threads USING COVERING INDEX threads_pending'])
+  assert.deepEqual(indexScan(db.plan(PENDING_THREADS)), ['SCAN threads USING INDEX threads_pending'])
+  assert.deepEqual(indexScan(db.plan(PENDING_THREAD_COUNT)), ['SCAN threads USING INDEX threads_pending'])
   assert.deepEqual(db.scan(PENDING_THREADS).results.map(r => ({ ...r })), PENDING)
   assert.equal((await status(db.d1)).pendingThreads, 5)
 })
