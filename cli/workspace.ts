@@ -96,6 +96,16 @@ export function readSecrets(workspace: Workspace): Record<string, string> {
   return parse(readFileSync(workspace.secretsFile))
 }
 
+/** A secrets file's text with `key` set to `value`: its line replaced in place, or appended if it has none. */
+export function withSecret(text: string, key: string, value: string): string {
+  const line = `${key}=${JSON.stringify(value)}`
+  const lines = text.split('\n')
+  const i = lines.findIndex(l => l.startsWith(`${key}=`))
+  if (i >= 0) lines[i] = line
+  else lines.splice(lines.at(-1) === '' ? -1 : lines.length, 0, line)
+  return lines.join('\n')
+}
+
 export function secret(workspace: Workspace, key: string): string {
   const value = readSecrets(workspace)[key]
   if (!value || value.includes('...') || value.endsWith('TODO')) throw new Error(`missing ${key} in workspace secret file`)

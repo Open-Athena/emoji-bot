@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { loadWorkspace, parseWorkspace, readSecrets, secret } from '../cli/workspace'
+import { parse } from 'dotenv'
+import { loadWorkspace, parseWorkspace, readSecrets, secret, withSecret } from '../cli/workspace'
 import { deploymentConfig } from '../cli/deployment'
 import { loadCreds } from '../cli/creds'
 
@@ -79,4 +80,14 @@ test('workspace secret files win over ambient credentials and team mismatches fa
     }
     rmSync(root, { recursive: true })
   }
+})
+
+test('`withSecret` replaces one secret in place, or appends it, leaving the other lines as they were', () => {
+  const file = 'SLACK_BOT_TOKEN=bot\nSLACK_XOXD=old-cookie\n# note\nTRIGGER_KEY="trigger"\n'
+  assert.equal(withSecret(file, 'SLACK_XOXD', 'xoxd-a%2Fb'),
+    'SLACK_BOT_TOKEN=bot\nSLACK_XOXD="xoxd-a%2Fb"\n# note\nTRIGGER_KEY="trigger"\n')
+  assert.equal(withSecret('SLACK_BOT_TOKEN=bot\n', 'SLACK_XOXD', 'xoxd-new'), 'SLACK_BOT_TOKEN=bot\nSLACK_XOXD="xoxd-new"\n')
+  assert.equal(withSecret('SLACK_BOT_TOKEN=bot', 'SLACK_XOXD', 'xoxd-new'), 'SLACK_BOT_TOKEN=bot\nSLACK_XOXD="xoxd-new"')
+  assert.deepEqual(parse(withSecret(file, 'SLACK_XOXD', 'xoxd-a%2Fb')),
+    { SLACK_BOT_TOKEN: 'bot', SLACK_XOXD: 'xoxd-a%2Fb', TRIGGER_KEY: 'trigger' })
 })

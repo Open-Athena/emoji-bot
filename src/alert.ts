@@ -32,7 +32,7 @@ export interface OutageStore {
 }
 
 export const fixFor = (error: Error) => error instanceof SessionAuthError
-  ? 'The session cookie is stale: re-extract the `d` cookie into the secrets file and run `pnpm workspace sync-secrets`.'
+  ? 'The session cookie is stale: copy a fresh `d` cookie from a signed-in browser and pipe it to `pnpm workspace set-cookie`, then run `pnpm workspace sync-secrets`.'
   : 'Check the Worker logs and authenticated /status before retrying.'
 
 /** A time Slack renders in the reader's own time zone. */

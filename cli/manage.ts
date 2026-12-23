@@ -1,9 +1,9 @@
 import { parseArgs } from 'node:util'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse } from 'dotenv'
-import { loadWorkspace, readSecrets, projectRoot } from './workspace'
+import { loadWorkspace, readSecrets, projectRoot, withSecret } from './workspace'
 import { loadCreds } from './creds'
 import { deploymentConfig, usageDatabaseName } from './deployment'
 import { botTeamId } from '../src/bot'
@@ -16,8 +16,8 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   'bot-token-env': { type: 'string', short: 'b', default: 'SLACK_BOT_TOKEN' },
 } })
 const action = positionals[0]
-if (!['config', 'deploy', 'dev', 'doctor', 'import-env', 'sync-secrets', 'tail', 'usage-db', 'usage-migrate'].includes(action)) {
-  throw new Error('usage: manage --workspace NAME config|deploy|dev|doctor|import-env|sync-secrets|tail|usage-db|usage-migrate [-n]')
+if (!['config', 'deploy', 'dev', 'doctor', 'import-env', 'set-cookie', 'sync-secrets', 'tail', 'usage-db', 'usage-migrate'].includes(action)) {
+  throw new Error('usage: manage --workspace NAME config|deploy|dev|doctor|import-env|set-cookie|sync-secrets|tail|usage-db|usage-migrate [-n]')
 }
 const workspace = loadWorkspace(values.workspace)
 if (action === 'import-env') {
@@ -36,6 +36,16 @@ if (action === 'import-env') {
       ? { CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN } : {}) }
   writeFileSync(workspace.secretsFile, Object.entries(imported).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n', { mode: 0o600, flag: 'wx' })
   console.log(`imported and verified secrets for ${workspace.name}; no secret values printed`)
+  process.exit(0)
+}
+if (action === 'set-cookie') {
+  const xoxd = readFileSync(0, 'utf8').trim()
+  if (!/^xoxd-\S{40,}$/.test(xoxd)) throw new Error(`stdin is not a Slack d cookie (${xoxd.length} characters); secrets unchanged`)
+  const session = { teamDomain: workspace.teamDomain, xoxd, xoxc: await fetchXoxc(workspace.teamDomain, xoxd) }
+  if (await sessionTeamId(session) !== workspace.teamId) throw new Error('cookie belongs to another workspace; secrets unchanged')
+  writeFileSync(workspace.secretsFile, withSecret(readFileSync(workspace.secretsFile, 'utf8'), 'SLACK_XOXD', xoxd), { mode: 0o600 })
+  chmodSync(workspace.secretsFile, 0o600)
+  console.log(`verified and saved the session cookie for ${workspace.name}; run sync-secrets to update the Worker`)
   process.exit(0)
 }
 if (action === 'doctor') {

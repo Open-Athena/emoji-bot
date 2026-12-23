@@ -5,7 +5,7 @@ import { Outage, OutageStore, noteFailure, noteRecovery } from '../src/alert'
 import { slackFor } from '../src/bot'
 import { SessionAuthError } from '../src/session'
 
-const FIX = 'The session cookie is stale: re-extract the `d` cookie into the secrets file and run `pnpm workspace sync-secrets`.'
+const FIX = 'The session cookie is stale: copy a fresh `d` cookie from a signed-in browser and pipe it to `pnpm workspace set-cookie`, then run `pnpm workspace sync-secrets`.'
 const date = (s: number, iso: string) => `<!date^${s}^{date_short_pretty} {time}|${iso}>`
 const T1 = date(1797966420, '2026-12-22T19:07Z')
 const T2 = date(1797968220, '2026-12-22T19:37Z')
