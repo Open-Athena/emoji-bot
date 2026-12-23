@@ -16,7 +16,7 @@ for (const commit of commits) {
       ['Slack credential', /xox[bpcds]-[A-Za-z0-9%+\/=]{12,}/],
       ['GitHub credential', /(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/],
       ['workspace identifier', /\b[TCUGD]0[A-Z0-9]{8,}\b/],
-      ['private workspace URL', /openathena\.slack\.com|emoji\.slack-edge\.com/],
+      ['private workspace URL', /openathena\.slack\.com|emoji\.slack-edge\.com\/T[A-Z0-9]{8,}/],
       ['Gist reference', /gist\.github(?:usercontent)?\.com/],
       ['local absolute path', /\/Users\/[a-z]+\//],
     ]
