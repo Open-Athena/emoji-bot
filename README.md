@@ -56,6 +56,7 @@ pnpm digest -w my-team -f daily -p -c CSTAGING
 pnpm headshots -w my-team -a
 pnpm headshots -w my-team -n -u alice
 pnpm headshots -w my-team -m -u alice
+pnpm headshots -w my-team -u alice -i alice.jpg  # a prepared square photo instead of alice's Slack avatar
 pnpm short-headshots -w my-team -n
 pnpm worker -w my-team run
 pnpm worker -w my-team status

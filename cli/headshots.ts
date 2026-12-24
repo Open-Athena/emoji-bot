@@ -11,9 +11,11 @@
  *
  * Read-only audit: node --import tsx cli/headshots.ts --audit [-u name] [-r report.json].
  * Audit mode never enters the upload/remove loop, even with --force.
+ *
+ * `-i photo.png -u name` uploads a prepared square image for one user instead of their Slack avatar.
  */
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, extname, resolve } from 'node:path'
 import { auditAvatars, auditSummary, candidateNames } from './avatar-audit'
 import { parseArgs } from 'node:util'
 import { loadCreds } from './creds'
@@ -43,6 +45,7 @@ const { values: opts } = parseArgs({
     'dry-run': { type: 'boolean', short: 'n', default: false },
     workspace: { type: 'string', short: 'w' },
     force: { type: 'boolean', short: 'f', default: false },
+    image: { type: 'string', short: 'i' },
     overrides: { type: 'string', short: 'o' },
     user: { type: 'string', short: 'u', multiple: true, default: [] },
   },
@@ -72,12 +75,25 @@ const matchesFilter = (u: SlackUser, name: string): boolean =>
   opts.user!.some(f => u.id === f || name.includes(f.toLowerCase()) ||
     u.profile.real_name.toLowerCase().includes(f.toLowerCase()))
 
-for (const user of users) {
+function emojiName(user: SlackUser): string | null {
   const firstName = user.profile.real_name.trim().split(/\s+/)[0]
   const uniqueFirstName = users.filter(u => u.profile.real_name.trim().split(/\s+/)[0].toLowerCase() === firstName.toLowerCase()).length === 1
-  const name = user.id in overrides ? overrides[user.id] : workspace.presentation.avatarEmoji?.[user.id] ??
+  return user.id in overrides ? overrides[user.id] : workspace.presentation.avatarEmoji?.[user.id] ??
     (uniqueFirstName ? firstName.toLowerCase().replace(/[^a-z0-9_-]/g, '') : slug(user))
-  if (!name || !matchesFilter(user, name)) continue
+}
+
+const targets = users.flatMap(user => {
+  const name = emojiName(user)
+  return name && matchesFilter(user, name) ? [{ user, name }] : []
+})
+const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }
+const imageType = opts.image && IMAGE_TYPES[extname(opts.image).toLowerCase()]
+if (opts.image) {
+  if (!imageType) throw new Error(`--image must be a .png, .gif or .jpg file: ${opts.image}`)
+  if (!opts.user!.length || targets.length !== 1) throw new Error(`--image needs -u to match exactly one user; matched ${targets.length}`)
+}
+
+for (const { user, name } of targets) {
   const label = `:${name}: (${user.profile.real_name}, ${user.id})`
 
   if (opts.missing) {
@@ -89,7 +105,7 @@ for (const user of users) {
     }
   }
 
-  if (!hasCustomAvatar(user)) {
+  if (!opts.image && !hasCustomAvatar(user)) {
     err(`skip ${label}: no custom avatar`)
     continue
   }
@@ -104,16 +120,24 @@ for (const user of users) {
   }
 
   if (opts['dry-run']) {
-    console.log(`would ${owned ? 're-upload' : 'add'} ${label}`)
+    console.log(`would ${owned ? 're-upload' : 'add'} ${label}${opts.image ? ` from ${opts.image}` : ''}`)
     continue
   }
-  const url = user.profile.image_192 ?? user.profile.image_512!
-  const img = await fetch(url)
-  if (!img.ok) {
-    console.log(`ERROR ${label}: avatar fetch failed (${img.status})`)
-    continue
+  let bytes: ArrayBuffer, contentType: string
+  if (opts.image && imageType) {
+    const file = readFileSync(opts.image)
+    bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer
+    contentType = imageType
+  } else {
+    const img = await fetch(user.profile.image_192 ?? user.profile.image_512!)
+    if (!img.ok) {
+      console.log(`ERROR ${label}: avatar fetch failed (${img.status})`)
+      continue
+    }
+    bytes = await img.arrayBuffer()
+    contentType = img.headers.get('content-type') ?? 'image/jpeg'
   }
   if (owned) await emojiRemove(session, name)
-  await emojiAdd(session, name, await img.arrayBuffer(), img.headers.get('content-type') ?? 'image/jpeg')
+  await emojiAdd(session, name, bytes, contentType)
   console.log(`${owned ? 're-uploaded' : 'added'} ${label}`)
 }
