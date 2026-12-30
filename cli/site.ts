@@ -1,9 +1,9 @@
 import { parseArgs } from 'node:util'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { loadWorkspace, readSecrets, projectRoot } from './workspace'
-import { usageDatabaseName } from './deployment'
+import { siteFavicon, usageDatabaseName } from './deployment'
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   workspace: { type: 'string', short: 'w' }, 'dry-run': { type: 'boolean', short: 'n', default: false },
@@ -24,6 +24,7 @@ if (!Array.isArray(site.authDomains) || !site.authDomains.every((v: unknown) => 
 const oaLogin: { issuer: string, clientId: string, name: string } | undefined = site.oaLogin
 if (oaLogin && (typeof oaLogin.issuer !== 'string' || new URL(oaLogin.issuer).protocol !== 'https:' || new URL(oaLogin.issuer).origin !== oaLogin.issuer ||
   !/^[a-z0-9-]+$/.test(oaLogin.clientId) || typeof oaLogin.name !== 'string' || !oaLogin.name)) throw new Error('oaLogin needs an exact HTTPS issuer origin, a client ID and an org name')
+const favicon = siteFavicon(site.favicon, projectRoot)
 const configDir = resolve(root, 'generated', `${workspace.name}-site`)
 mkdirSync(configDir, { recursive: true })
 const configFile = resolve(configDir, 'wrangler.json')
@@ -90,5 +91,6 @@ if (action === 'create-db') {
     env: { ...process.env, VITE_GOOGLE_CLIENT_ID: site.googleClientId ?? '', VITE_OA_LOGIN_NAME: oaLogin?.name ?? '' } })
   if (build.error) throw build.error
   if (build.status !== 0) process.exit(build.status ?? 1)
+  if (favicon) copyFileSync(favicon, resolve(projectRoot, 'site/dist/favicon.svg'))
   run(['deploy', ...(values['dry-run'] ? ['--dry-run'] : [])])
 }

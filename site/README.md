@@ -33,4 +33,8 @@ The callback has to be under the broker's `CLIENT_REDIRECT_DOMAIN` (`oa.dev` for
 
 `create-db` records the new database ID in the site config. `deploy` rebuilds the frontend with `googleClientId` as `VITE_GOOGLE_CLIENT_ID` and `oaLogin.name` as `VITE_OA_LOGIN_NAME`. Updating `@open-athena/auth` can add migrations: run `migrate` before deploying it. All private JSON and emoji-image routes require the `internal` scope. Missing gate configuration returns 503, anonymous requests return 401, insufficient scope returns 403. Authenticated images are proxied only by catalog name, never an arbitrary URL.
 
+### Icon
+
+`favicon` in the site config is an SVG's path from the project root (e.g. `"favicon": "assets/favicon/oa.svg"`); `deploy` ships it as the site's `/favicon.svg`. Without it, and in `site:dev`, the site uses the smiley in `site/public/`. `assets/avatar/` has the matching bot avatars: upload an org's PNG as its Slack app's icon, which Slack shows on every bot message not sent under a person's own photo or emoji.
+
 [oa-login]: https://github.com/Open-Athena/auth/blob/main/src/adapters/oa-login.ts

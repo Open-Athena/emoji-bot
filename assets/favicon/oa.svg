@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Athena's owl, with the logo's rings for eyes -->
+  <rect width="512" height="512" rx="96" fill="#f6efe3"/>
+  <path d="M74 44 C128 92 190 108 256 108 C322 108 384 92 438 44 C462 120 462 200 456 282 C448 408 366 478 256 478 C146 478 64 408 56 282 C50 200 50 120 74 44 Z" fill="#9e6d43"/>
+  <circle cx="166" cy="226" r="98" fill="#f6efe3"/><circle cx="346" cy="226" r="98" fill="#f6efe3"/>
+  <circle cx="166" cy="226" r="62" fill="#fff" stroke="#6b6b50" stroke-width="28"/><circle cx="346" cy="226" r="62" fill="#fff" stroke="#6b6b50" stroke-width="28"/>
+  <circle cx="176" cy="230" r="30" fill="#1f1e1b"/><circle cx="336" cy="230" r="30" fill="#1f1e1b"/>
+  <path d="M220 270 Q256 250 292 270 Q286 322 256 350 Q226 322 220 270 Z" fill="#f0b23e"/>
+  <path d="M184 388 Q256 448 328 388" fill="none" stroke="#f6efe3" stroke-width="24" stroke-linecap="round"/>
+</svg>

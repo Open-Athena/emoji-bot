@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- a bus, seen from the front, smiling -->
+  <rect width="512" height="512" rx="96" fill="#00793f"/>
+  <rect x="52" y="158" width="30" height="92" rx="14" fill="#004d28"/><rect x="430" y="158" width="30" height="92" rx="14" fill="#004d28"/>
+  <rect x="120" y="400" width="66" height="66" rx="18" fill="#004d28"/><rect x="326" y="400" width="66" height="66" rx="18" fill="#004d28"/>
+  <rect x="84" y="50" width="344" height="386" rx="66" fill="#fff"/>
+  <rect x="168" y="78" width="176" height="34" rx="17" fill="#ffc72c"/>
+  <rect x="112" y="134" width="288" height="146" rx="38" fill="#004d28"/>
+  <circle cx="194" cy="207" r="46" fill="#fff"/><circle cx="318" cy="207" r="46" fill="#fff"/>
+  <circle cx="202" cy="212" r="22" fill="#004d28"/><circle cx="310" cy="212" r="22" fill="#004d28"/>
+  <circle cx="134" cy="336" r="26" fill="#ffc72c"/><circle cx="378" cy="336" r="26" fill="#ffc72c"/>
+  <path d="M186 326 Q256 412 326 326" fill="none" stroke="#004d28" stroke-width="26" stroke-linecap="round"/>
+</svg>

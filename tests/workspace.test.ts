@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse } from 'dotenv'
-import { loadWorkspace, parseWorkspace, readSecrets, secret, withSecret } from '../cli/workspace'
-import { deploymentConfig } from '../cli/deployment'
+import { loadWorkspace, parseWorkspace, projectRoot, readSecrets, secret, withSecret } from '../cli/workspace'
+import { deploymentConfig, siteFavicon } from '../cli/deployment'
 import { loadCreds } from '../cli/creds'
 
 const base = {
@@ -90,4 +90,19 @@ test('`withSecret` replaces one secret in place, or appends it, leaving the othe
   assert.equal(withSecret('SLACK_BOT_TOKEN=bot', 'SLACK_XOXD', 'xoxd-new'), 'SLACK_BOT_TOKEN=bot\nSLACK_XOXD="xoxd-new"')
   assert.deepEqual(parse(withSecret(file, 'SLACK_XOXD', 'xoxd-a%2Fb')),
     { SLACK_BOT_TOKEN: 'bot', SLACK_XOXD: 'xoxd-a%2Fb', TRIGGER_KEY: 'trigger' })
+})
+
+test('a site favicon is an SVG in the project, or absent for the default', () => {
+  assert.equal(siteFavicon(undefined, projectRoot), undefined)
+  assert.equal(siteFavicon('assets/favicon/oa.svg', projectRoot), resolve(projectRoot, 'assets/favicon/oa.svg'))
+  assert.throws(() => siteFavicon('assets/avatar/emoji-bot-oa.png', projectRoot), { message: 'site favicon must be the path of an SVG' })
+  assert.throws(() => siteFavicon('assets/favicon/nope.svg', projectRoot), { message: `missing site favicon: ${resolve(projectRoot, 'assets/favicon/nope.svg')}` })
+})
+
+test('each org\'s favicon is its bot avatar with rounded corners', () => {
+  for (const org of ['hccs', 'oa']) {
+    const avatar = readFileSync(resolve(projectRoot, `assets/avatar/emoji-bot-${org}.svg`), 'utf8')
+    assert.equal(readFileSync(resolve(projectRoot, `assets/favicon/${org}.svg`), 'utf8'),
+      avatar.replace('<rect width="512" height="512"', '<rect width="512" height="512" rx="96"'))
+  }
 })

@@ -1,8 +1,18 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Workspace } from './workspace'
 import { USAGE_CRON } from '../src/collector'
 
 export const usageDatabaseName = (workspace: Workspace) => `${workspace.workerName}-usage`
+
+/** A workspace's own site icon (`favicon` in its site config, an SVG relative to the project root), or `undefined` for the default smiley. */
+export function siteFavicon(favicon: unknown, root = process.cwd()): string | undefined {
+  if (favicon === undefined) return undefined
+  if (typeof favicon !== 'string' || !favicon.endsWith('.svg')) throw new Error('site favicon must be the path of an SVG')
+  const file = resolve(root, favicon)
+  if (!existsSync(file)) throw new Error(`missing site favicon: ${file}`)
+  return file
+}
 
 export function deploymentConfig(workspace: Workspace, root = process.cwd()) {
   for (const key of ['channel', 'adminUserId', 'accountId', 'kvNamespaceId'] as const) {
