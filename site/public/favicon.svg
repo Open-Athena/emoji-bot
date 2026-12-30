@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- a new custom emoji, with its reaction count -->
+  <circle cx="14" cy="14" r="12" fill="#facc15"/>
+  <circle cx="9.8" cy="11.5" r="1.8" fill="#422006"/><circle cx="18.2" cy="11.5" r="1.8" fill="#422006"/>
+  <path d="M8 16.5 A6.3 6.3 0 0 0 20 16.5 Z" fill="#422006"/>
+  <circle cx="24.5" cy="24.5" r="7" fill="#16a34a"/>
+  <path d="M24.5 21 V28 M21 24.5 H28" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
