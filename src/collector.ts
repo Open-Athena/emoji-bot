@@ -2,9 +2,18 @@
  * Public-channel emoji usage collector. Reads with a Slack *user* token (no bot joins), stores normalized rows in
  * D1 (no message text), and tracks per-channel scanned ranges so any requested history range is filled exactly once.
  */
+import { DEFAULT_ROWS_BUDGET } from 'tk-cfw'
 import { gaps, mergeIntervals, normalizeTs, toTs, type Interval } from './intervals'
 
 export const USAGE_CRON = '* * * * *'
+/**
+ * D1 rows one collector run may read before `tk-cfw`'s meter logs it. Since the threads index
+ * (`specs/done/threads-pending-index.md`), a run reads ~225 on average (the refresh `due` join ~120, the users upsert
+ * most of the rest); the old thread scan read 17,713.
+ */
+export const USAGE_TICK_BUDGET = 2_000
+/** Rows a cron run may read: the collector's own budget, else (the digest) `tk-cfw`'s default. */
+export const cronRowsBudget = ({ cron }: { cron: string }): number => cron === USAGE_CRON ? USAGE_TICK_BUDGET : DEFAULT_ROWS_BUDGET
 const CHANNEL_LIST_EVERY = 3600
 const REFRESH_EVERY = 3600
 const REFRESH_WINDOW = 7 * 86400

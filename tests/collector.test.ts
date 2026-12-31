@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { DatabaseSync } from 'node:sqlite'
-import { collect, enqueue, inlineEmoji, PENDING_THREAD_COUNT, PENDING_THREADS, RateLimited, status, type SlackMessage } from '../src/collector'
+import { meterCronRowsRead, type OverBudget } from 'tk-cfw'
+import { collect, cronRowsBudget, enqueue, inlineEmoji, PENDING_THREAD_COUNT, PENDING_THREADS, RateLimited, status, USAGE_CRON,
+  type CollectResult, type SlackMessage } from '../src/collector'
 import { toTs } from '../src/intervals'
 import { d1 } from './d1'
 
@@ -121,6 +123,30 @@ test('interrupted runs resume without refetching, and the result matches one uni
     const strip = (r: any) => { const { observed_at: _, scanned_at: __, first_observed_at: ___, ...rest } = r; return rest }
     assert.deepEqual(many.rows(q).map(strip), one.rows(q).map(strip), table)
   }
+})
+
+test('a run through `tk-cfw`\'s rows-read meter, at the bot\'s budget, writes what an unmetered run writes and reports nothing', async () => {
+  // The fake D1 reports no `rows_read` (0 rows), so this checks the wiring; plan tests (`plan`, `scan`) check counts.
+  const plain = d1(), metered = d1()
+  const plainSlack = fakeSlack(workspace()), meteredSlack = fakeSlack(workspace())
+  for (const db of [plain.d1, metered.d1]) await enqueue(db, { oldest: T0 - 1000, latest: now }, now)
+  const plainOut: CollectResult[] = [], meteredOut: CollectResult[] = [], reports: OverBudget[] = []
+  const scheduled = meterCronRowsRead(
+    async ({ at }: { cron: string, at: number }, { USAGE }: { USAGE: D1Database }) => { meteredOut.push(await collect(USAGE, meteredSlack.slack, { now: at, budget: 100 })) },
+    { bindings: ['USAGE'], budget: cronRowsBudget, over: report => reports.push(report) })
+  // The job's fill, then an hourly refresh
+  for (const at of [now, now + 3600]) {
+    plainOut.push(await collect(plain.d1, plainSlack.slack, { now: at, budget: 100 }))
+    await scheduled({ cron: USAGE_CRON, at }, { USAGE: metered.d1 })
+  }
+  assert.deepEqual(plainOut, [{ stopped: 'idle', calls: 7, pages: 4, threads: 1 }, { stopped: 'idle', calls: 6, pages: 4, threads: 0 }])
+  assert.deepEqual(meteredOut, plainOut)
+  assert.deepEqual(meteredSlack.calls, plainSlack.calls)
+  for (const table of ['channels', 'coverage', 'jobs', 'job_progress', 'messages', 'reactions', 'inline_emoji', 'threads', 'meta', 'users']) {
+    const q = `SELECT * FROM ${table} ORDER BY 1, 2`
+    assert.deepEqual(metered.rows(q).map(r => ({ ...r })), plain.rows(q).map(r => ({ ...r })), table)
+  }
+  assert.deepEqual(reports, [])
 })
 
 test('extending lookback scans only the newly requested range, for only the requested channels', async () => {

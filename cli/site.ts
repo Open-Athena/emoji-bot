@@ -38,6 +38,7 @@ writeFileSync(configFile, JSON.stringify({ name: site.workerName, main: resolve(
   services: [{ binding: 'BOT', service: workspace.workerName }],
   routes: [{ pattern: origin.hostname, custom_domain: true }],
   dev: { port: 6141 },
+  observability: { enabled: true },
   vars: { TEAM_DOMAIN: workspace.teamDomain, TEAM_ID: workspace.teamId, PRESENTATION: JSON.stringify(workspace.presentation),
     AUTH_DOMAINS: JSON.stringify(site.authDomains), ADMIN_EMAILS: JSON.stringify(site.adminEmails),
     AUTH_ORIGINS: JSON.stringify([site.origin, 'http://localhost:6140', 'http://localhost:6141']), GOOGLE_CLIENT_ID: site.googleClientId ?? '',

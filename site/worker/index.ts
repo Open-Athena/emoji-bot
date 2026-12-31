@@ -6,6 +6,7 @@ import { catalogIndex, parseFilters, usageMessages, usageReport, type UsageRows 
 import { status as collectorStatus } from '../../src/collector'
 import { toTs } from '../../src/intervals'
 import { gateFor, handleAuth } from './auth'
+import { meterRowsRead } from 'tk-cfw'
 
 /** `OA_LOGIN_*`: the org's sign-in broker (login.oa.dev, login.hccs.dev), optional beside Google. */
 export interface SiteEnv extends OaLoginEnv {
@@ -166,7 +167,9 @@ export async function handleRequest(request: Request, env: SiteEnv, gate: Gate |
   return privateResponse(new Response('not found', { status: 404 }))
 }
 
-export default { async fetch(request: Request, env: SiteEnv) {
+async function handleFetch(request: Request, env: SiteEnv): Promise<Response> {
   try { return await handleRequest(request, env, gateFor(env)) }
   catch (error) { console.error(error); return privateResponse(Response.json({ error: 'workspace data unavailable' }, { status: 503 })) }
-} } satisfies ExportedHandler<SiteEnv>
+}
+
+export default { fetch: meterRowsRead(handleFetch, { bindings: ['AUTH_DB', 'USAGE'] }) } satisfies ExportedHandler<SiteEnv>

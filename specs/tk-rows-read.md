@@ -23,7 +23,7 @@ The Durable Object (`DigestCoordinator`) keeps its state in Durable Object stora
    ```bash
    pnpm add "https://github.com/hudcostreets/tk#f61e2c36805da86604c382e7e1805ce69ff23e44&path:/js/packages/tk-cfw"
    ```
-   `e66c310` is the newest `dist` (2026-12-27). The code is shared with OA's deployment, which gets the meter on its next deploy from `main`.
+   `f61e2c3` was the newest `dist` (2026-12-27); `tk-cfw` is the same in later ones bar a README line. The code is shared with OA's deployment, which gets the meter on its next deploy from `main`.
 2. In `src/index.ts`, turn the default export's `scheduled` and `fetch` into named functions, `handleScheduled` and `handleFetch` (unchanged inside; not `fetch`, which would shadow the global), and wrap them:
    ```ts
    import { meterCronRowsRead, meterRowsRead } from 'tk-cfw'
@@ -40,10 +40,15 @@ The Durable Object (`DigestCoordinator`) keeps its state in Durable Object stora
      fetch: meterRowsRead(handleFetch, { bindings: ['USAGE'] }),
    } satisfies ExportedHandler<Env>
    ```
+   *Done:* the budget lives beside `USAGE_CRON` in `src/collector.ts`, as `USAGE_TICK_BUDGET` and `cronRowsBudget`, so tests use production's numbers (Node can't load `src/index.ts`: it imports `cloudflare:workers` and a `.wasm`). The inner handlers aren't exported.
+
    Collector backfills (`/usage/run`, a job with `rescan`) read more by design, as do jobs enqueued by `/usage/jobs`. They run in the same minutely cron. If a backfill trips the budget, raise it only while a job is queued. Or pass `over` a callback that skips the log when the run reports backfill progress. Pick whichever is simpler once you see one.
 3. `site/worker/index.ts`: `export default { fetch: meterRowsRead(handler, { bindings: ['AUTH_DB', 'USAGE'] }) }`, where `handler` is today's `fetch`, with its `try`/`catch`. Measure before setting a budget. Deploy with the default 50k, load the usage page over its widest range, read `X-D1-Rows-Read` in DevTools, and set the budget at about 3× that.
+   *Done:* wrapped (`handleFetch`), at the default budget until measured.
 4. **Workers Logs:** check that both Workers' wrangler configs have `[observability] enabled = true`, so the over-budget lines are kept. Add it if not.
+   *Done:* the bot's config already had it; `cli/site.ts` now writes it into the site's.
 5. **Tests:** add one that runs a collector tick through the metered `scheduled`, with the `tests/d1.ts` database, and checks that no over-budget report fires. Pass `over` to collect reports instead of logging. The fake reports no `rows_read` (0 rows), so this checks the wiring, not the counts. Counts stay with the existing plan tests (`plan`, `scan`).
+   *Done:* `tests/collector.test.ts`, "a run through `tk-cfw`'s rows-read meter…": a job fill and an hourly refresh, through `meterCronRowsRead` with `cronRowsBudget`, write the same rows and make the same Slack calls as unmetered runs, and report nothing.
 6. Type check, `pnpm test`, deploy (HCCS, and OA's when it next deploys). Look at a day of logs: expect no `d1 rows read over budget` lines.
 
 ## Acceptance criteria
