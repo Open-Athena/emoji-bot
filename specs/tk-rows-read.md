@@ -40,7 +40,7 @@ The Durable Object (`DigestCoordinator`) keeps its state in Durable Object stora
      fetch: meterRowsRead(handleFetch, { bindings: ['USAGE'] }),
    } satisfies ExportedHandler<Env>
    ```
-   *Done:* the budget lives beside `USAGE_CRON` in `src/collector.ts`, as `USAGE_TICK_BUDGET` and `cronRowsBudget`, so tests use production's numbers (Node can't load `src/index.ts`: it imports `cloudflare:workers` and a `.wasm`). The inner handlers aren't exported.
+   *Done:* the budget lives beside `USAGE_CRON` in `src/collector.ts`, as `USAGE_TICK_BUDGET` and `cronRowsBudget`, so tests use production's numbers (Node can't load `src/index.ts`: it imports `cloudflare:workers` and a `.wasm`). The inner handlers aren't exported. `fetch` allows `/usage/status` 400k (`fetchRowsBudget`): it counts every channel's messages, ~134k on HCCS (found by oa-emoji).
 
    Collector backfills (`/usage/run`, a job with `rescan`) read more by design, as do jobs enqueued by `/usage/jobs`. They run in the same minutely cron. If a backfill trips the budget, raise it only while a job is queued. Or pass `over` a callback that skips the log when the run reports backfill progress. Pick whichever is simpler once you see one.
 3. `site/worker/index.ts`: `export default { fetch: meterRowsRead(handler, { bindings: ['AUTH_DB', 'USAGE'] }) }`, where `handler` is today's `fetch`, with its `try`/`catch`. Measure before setting a budget. Deploy with the default 50k, load the usage page over its widest range, read `X-D1-Rows-Read` in DevTools, and set the budget at about 3× that.

@@ -3,10 +3,13 @@ import { Env } from './env'
 import { isAvatarPath, serveAvatar } from './avatar'
 import { channelFor } from './env'
 import { collect, cronRowsBudget, enqueue, status, userSlack, USAGE_CRON } from './collector'
-import { meterCronRowsRead, meterRowsRead } from 'tk-cfw'
+import { DEFAULT_ROWS_BUDGET, meterCronRowsRead, meterRowsRead } from 'tk-cfw'
 export { DigestCoordinator } from './coordinator'
 
 const run = (env: Env): Promise<Response> => env.DIGEST.getByName(channelFor(env)).fetch('https://digest/run')
+
+/** Rows a request may read: `/usage/status` counts every channel's messages (~134k on HCCS, 2026-12-31). */
+const fetchRowsBudget = ({ pathname }: URL): number => pathname === '/usage/status' ? 400_000 : DEFAULT_ROWS_BUDGET
 
 async function handleScheduled(controller: ScheduledController, env: Env): Promise<void> {
   if (controller.cron === USAGE_CRON) {
@@ -50,5 +53,5 @@ async function handleFetch(req: Request, env: Env): Promise<Response> {
 
 export default {
   scheduled: meterCronRowsRead(handleScheduled, { bindings: ['USAGE'], budget: cronRowsBudget }),
-  fetch: meterRowsRead(handleFetch, { bindings: ['USAGE'] }),
+  fetch: meterRowsRead(handleFetch, { bindings: ['USAGE'], budget: fetchRowsBudget }),
 } satisfies ExportedHandler<Env>
