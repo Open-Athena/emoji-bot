@@ -127,10 +127,10 @@ test('authorized usage reports come from collected rows, filtered per request', 
   }
   const [status, body] = await get('/api/usage')
   assert.equal(status, 200)
-  assert.deepEqual([body.report.leaderboard, body.report.byMessageDate, body.channels.map((c: any) => [c.id, c.name, c.messages])], [
+  assert.deepEqual([body.report.leaderboard, body.report.byMessageDate, body.channels.map(({ coverage: _, ...c }: any) => c)], [
     [{ emoji: 'parrot', asset: 'https://emoji.slack-edge.com/T/parrot.png', reactions: 2, inline: 1, knownActors: 2, messages: 2, clicks: [[2, 1]] }],
     [{ date: '2025-10-09', reactions: 2, inline: 0 }, { date: '2025-10-10', reactions: 0, inline: 1 }],
-    [['CA', 'alpha', 2]],
+    [{ id: 'CA', name: 'alpha', shared: false }],
   ])
   assert.deepEqual((await get('/api/usage?since=2025-10-10'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[0, 1]])
   assert.deepEqual((await get('/api/usage?who=U3'))[1].report.leaderboard.map((r: any) => [r.reactions, r.inline]), [[1, 0]])

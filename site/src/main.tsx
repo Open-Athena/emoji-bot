@@ -77,8 +77,8 @@ function demoUsage(qs: string): UsageData {
   const { rows, filters } = demoFiltered(qs)
   return { report: usageReport(rows, { catalog: demoCatalog, bots: new Set(['UBOT']) }, filters),
     users: { UALICE: { name: 'Alice', bot: false }, USAM: { name: 'Sam', bot: false }, UBOT: { name: 'Robot', bot: true } },
-    channels: [{ id: 'CGENERAL', name: 'general', shared: false, messages: 6, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] },
-      { id: 'CRESEARCH', name: 'research', shared: false, messages: 4, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] }],
+    channels: [{ id: 'CGENERAL', name: 'general', shared: false, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] },
+      { id: 'CRESEARCH', name: 'research', shared: false, coverage: [{ oldest: '1792108800.000000', latest: '1792627200.000000' }] }],
     collection: { lastRun: null, pendingThreads: 0, jobs: [] } }
 }
 function demoMessages(qs: string, emoji: string): UsageMessage[] {

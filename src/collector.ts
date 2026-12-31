@@ -396,10 +396,14 @@ export async function enqueue(db: D1Database, job: { channels?: string[], oldest
   return row!.id
 }
 
-export async function status(db: D1Database) {
+/**
+ * The collector's state, for `/usage/status` and the site. `messageCounts` counts each channel's messages, which reads
+ * every message row (134k on HCCS, 2026-12-31); the site doesn't show them, so it leaves them out.
+ */
+export async function status(db: D1Database, { messageCounts = true } = {}) {
   const coverage = await coverageOf(db)
-  const channels = (await db.prepare(`SELECT c.id, c.name, c.is_ext_shared, c.host_team, c.refreshed_at,
-    (SELECT COUNT(*) FROM messages m WHERE m.channel = c.id) AS messages FROM channels c ORDER BY c.name`).all<any>()).results
+  const channels = (await db.prepare(`SELECT c.id, c.name, c.is_ext_shared, c.host_team, c.refreshed_at${
+    messageCounts ? ', (SELECT COUNT(*) FROM messages m WHERE m.channel = c.id) AS messages' : ''} FROM channels c ORDER BY c.name`).all<any>()).results
   const jobs = (await db.prepare('SELECT * FROM jobs ORDER BY id').all<JobRow & { created_at: string, completed_at: string | null }>()).results
   const pendingThreads = (await db.prepare(PENDING_THREAD_COUNT).first<{ n: number }>())!.n
   return {

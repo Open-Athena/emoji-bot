@@ -105,7 +105,7 @@ async function usageResponse(url: URL, env: SiteEnv): Promise<Response> {
     if (!emoji) return Response.json({ error: 'emoji required' }, { status: 400 })
     return Response.json(usageMessages(rows, ctx, filters, emoji))
   }
-  const s = await collectorStatus(env.USAGE)
+  const s = await collectorStatus(env.USAGE, { messageCounts: false })
   const report = usageReport(rows, ctx, filters)
   const shown = new Set([...report.people.map(p => p.id), ...filters.includeUsers ?? [], ...filters.excludeUsers ?? [],
     ...filters.includeAuthors ?? [], ...filters.excludeAuthors ?? []])
@@ -113,7 +113,7 @@ async function usageResponse(url: URL, env: SiteEnv): Promise<Response> {
     report,
     users: Object.fromEntries(users.results.filter(u => shown.has(u.id))
       .map(u => [u.id, { name: u.display_name || u.real_name || u.name, bot: !!u.is_bot }])),
-    channels: s.channels.map(c => ({ id: c.id, name: c.name, shared: !!c.is_ext_shared, messages: c.messages, coverage: c.coverage })),
+    channels: s.channels.map(c => ({ id: c.id, name: c.name, shared: !!c.is_ext_shared, coverage: c.coverage })),
     collection: { lastRun: s.lastRun, pendingThreads: s.pendingThreads,
       jobs: s.jobs.map(j => ({ id: j.id, channels: j.channels, oldest: j.oldest, latest: j.latest, rescan: !!j.rescan, remainingGaps: j.remainingGaps, done: !!j.completed_at })) },
   })
@@ -172,4 +172,10 @@ async function handleFetch(request: Request, env: SiteEnv): Promise<Response> {
   catch (error) { console.error(error); return privateResponse(Response.json({ error: 'workspace data unavailable' }, { status: 503 })) }
 }
 
-export default { fetch: meterRowsRead(handleFetch, { bindings: ['AUTH_DB', 'USAGE'] }) } satisfies ExportedHandler<SiteEnv>
+/**
+ * D1 rows a request may read before `tk-cfw`'s meter logs it: about 3× what each read on HCCS on 2026-12-31.
+ * `/api/usage*` reads every reaction and inline emoji in its range (~179k rows over all time); the rest read under 2k.
+ */
+const rowsBudget = ({ pathname }: URL): number => pathname.startsWith('/api/usage') ? 600_000 : 10_000
+
+export default { fetch: meterRowsRead(handleFetch, { bindings: ['AUTH_DB', 'USAGE'], budget: rowsBudget }) } satisfies ExportedHandler<SiteEnv>

@@ -44,12 +44,26 @@ The Durable Object (`DigestCoordinator`) keeps its state in Durable Object stora
 
    Collector backfills (`/usage/run`, a job with `rescan`) read more by design, as do jobs enqueued by `/usage/jobs`. They run in the same minutely cron. If a backfill trips the budget, raise it only while a job is queued. Or pass `over` a callback that skips the log when the run reports backfill progress. Pick whichever is simpler once you see one.
 3. `site/worker/index.ts`: `export default { fetch: meterRowsRead(handler, { bindings: ['AUTH_DB', 'USAGE'] }) }`, where `handler` is today's `fetch`, with its `try`/`catch`. Measure before setting a budget. Deploy with the default 50k, load the usage page over its widest range, read `X-D1-Rows-Read` in DevTools, and set the budget at about 3× that.
-   *Done:* wrapped (`handleFetch`), at the default budget until measured.
+   *Done:* wrapped (`handleFetch`). Measured on HCCS, 2026-12-31, signed in (`X-D1-Rows-Read`):
+
+   | Request | Rows read |
+   |---|---:|
+   | `/api/data` | 1 |
+   | `/api/users` | 1,750 |
+   | `/api/usage` (all time: the usage page's default) | 312,368, then 178,963 |
+   | `/api/usage?since=2026-12-01` | 90,673 |
+   | `/api/usage/messages?emoji=heart` | 178,604 |
+
+   The first `/api/usage` was over the 50k default, and its log line gave each query's count: reactions ⋈ messages 153,514; the collector status's per-channel `COUNT(*)` of messages 133,643; inline emoji ⋈ messages 24,202; the rest under 1k. The site never showed those message counts, so `status(db, { messageCounts: false })` now leaves them out for it (`/usage/status` keeps them). The rest is the usage report itself: it reads every reaction and inline emoji in its range, and the range doesn't narrow the scan much (a month still reads half). Budget: 600k for `/api/usage*`, 10k for everything else (`rowsBudget`).
 4. **Workers Logs:** check that both Workers' wrangler configs have `[observability] enabled = true`, so the over-budget lines are kept. Add it if not.
    *Done:* the bot's config already had it; `cli/site.ts` now writes it into the site's.
 5. **Tests:** add one that runs a collector tick through the metered `scheduled`, with the `tests/d1.ts` database, and checks that no over-budget report fires. Pass `over` to collect reports instead of logging. The fake reports no `rows_read` (0 rows), so this checks the wiring, not the counts. Counts stay with the existing plan tests (`plan`, `scan`).
    *Done:* `tests/collector.test.ts`, "a run through `tk-cfw`'s rows-read meter…": a job fill and an hourly refresh, through `meterCronRowsRead` with `cronRowsBudget`, write the same rows and make the same Slack calls as unmetered runs, and report nothing.
 6. Type check, `pnpm test`, deploy (HCCS, and OA's when it next deploys). Look at a day of logs: expect no `d1 rows read over budget` lines.
+
+## Open
+
+- `/api/usage*` reads ~179k rows per page view, filter change or emoji drilldown (each is a new request). The collector reads ~250k a day. Options: an index on `ts` for `reactions` and `inline_emoji`, so a range reads only its rows; an isolate memo of the range's rows, like `latestCatalog`'s, so filter changes reuse them; per-day rollups, so all-time reads days × emoji, not every reaction.
 
 ## Acceptance criteria
 
