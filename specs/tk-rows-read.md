@@ -1,0 +1,55 @@
+# Count D1 rows read per cron run and request in production, with `tk-cfw`
+
+**Update from the tk session, 2026-12-27:** the pin below is now `f61e2c3`, the newest `dist`. Pin every tk package at that one commit. `tk-cfw` is unchanged from `e66c310`.
+
+From the tk session, 2026-12-27.
+
+## Context
+
+`specs/done/threads-pending-index.md` cut the usage database's reads from ~45M rows a day to ~0.3M. The pending-threads scan had been reading 17,713 rows every minute. The plan test now holds that query to its index. But nothing in production would notice the next query to go that way: a new one, or a plan that changes as the tables grow.
+
+tk now has a shared meter for this, [`tk-cfw`'s `rows-read`][readme], lifted from crashes:
+
+- `meterCronRowsRead(scheduled, { bindings, budget })`: a cron run over its budget is logged as one line of JSON, with each query's SQL and count. Work deferred with `ctx.waitUntil` counts too. `budget` gets the controller, so the usage collector's cron can have its own;
+- `meterRowsRead(fetch, { bindings, budget })`: the same per request, plus an `X-D1-Rows-Read` header on every response;
+- an optional binding the env lacks (`USAGE?`) is skipped;
+- a result without `meta` counts as 0 rows. That's `tests/d1.ts`'s `node:sqlite` D1, so tests that go through a metered handler keep working.
+
+The Durable Object (`DigestCoordinator`) keeps its state in Durable Object storage, not D1, so there's nothing to meter there.
+
+## Steps
+
+1. At the repo root:
+   ```bash
+   pnpm add "https://github.com/hudcostreets/tk#f61e2c36805da86604c382e7e1805ce69ff23e44&path:/js/packages/tk-cfw"
+   ```
+   `e66c310` is the newest `dist` (2026-12-27). The code is shared with OA's deployment, which gets the meter on its next deploy from `main`.
+2. In `src/index.ts`, turn the default export's `scheduled` and `fetch` into named functions, `handleScheduled` and `handleFetch` (unchanged inside; not `fetch`, which would shadow the global), and wrap them:
+   ```ts
+   import { meterCronRowsRead, meterRowsRead } from 'tk-cfw'
+
+   /** Rows one usage-collector run may read. Since the threads index, a run reads ~225 rows on average (the refresh `due`
+    *  join ~120, the users upsert most of the rest); the old thread scan read 17,713. */
+   const USAGE_TICK_BUDGET = 2_000
+
+   export default {
+     scheduled: meterCronRowsRead(handleScheduled, {
+       bindings: ['USAGE'],
+       budget: ({ cron }) => (cron === USAGE_CRON ? USAGE_TICK_BUDGET : 50_000),
+     }),
+     fetch: meterRowsRead(handleFetch, { bindings: ['USAGE'] }),
+   } satisfies ExportedHandler<Env>
+   ```
+   Collector backfills (`/usage/run`, a job with `rescan`) read more by design, as do jobs enqueued by `/usage/jobs`. They run in the same minutely cron. If a backfill trips the budget, raise it only while a job is queued. Or pass `over` a callback that skips the log when the run reports backfill progress. Pick whichever is simpler once you see one.
+3. `site/worker/index.ts`: `export default { fetch: meterRowsRead(handler, { bindings: ['AUTH_DB', 'USAGE'] }) }`, where `handler` is today's `fetch`, with its `try`/`catch`. Measure before setting a budget. Deploy with the default 50k, load the usage page over its widest range, read `X-D1-Rows-Read` in DevTools, and set the budget at about 3× that.
+4. **Workers Logs:** check that both Workers' wrangler configs have `[observability] enabled = true`, so the over-budget lines are kept. Add it if not.
+5. **Tests:** add one that runs a collector tick through the metered `scheduled`, with the `tests/d1.ts` database, and checks that no over-budget report fires. Pass `over` to collect reports instead of logging. The fake reports no `rows_read` (0 rows), so this checks the wiring, not the counts. Counts stay with the existing plan tests (`plan`, `scan`).
+6. Type check, `pnpm test`, deploy (HCCS, and OA's when it next deploys). Look at a day of logs: expect no `d1 rows read over budget` lines.
+
+## Acceptance criteria
+
+- The bot's `scheduled` and `fetch` and the site Worker's `fetch` are metered.
+- A day in production with no over-budget log lines, or each cause found and noted here.
+- This spec moved to `specs/done/`.
+
+[readme]: https://github.com/hudcostreets/tk/tree/main/js/packages/tk-cfw#rows-read
